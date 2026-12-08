@@ -1,6 +1,7 @@
 --- Shared definitions of Perfect Keystones' ring settings.
 -- The `Ring` group holds the geometry of both rings (the main keystone's inner ring and the thin
--- outer ring of Until Death and Lone Wolf, set as a gap and a thickness outside the inner ring),
+-- outer ring of Until Death, Lone Wolf and Miraculous Resilience, set as a gap and a thickness
+-- outside the inner ring),
 -- crosshair following, offsets, pulses and the stack and time labels, each label with its own
 -- offsets nested under its checkbox; the `Appearance` group the colours and the near-expiry
 -- threshold. This module is the single source of their DMF widget definitions and

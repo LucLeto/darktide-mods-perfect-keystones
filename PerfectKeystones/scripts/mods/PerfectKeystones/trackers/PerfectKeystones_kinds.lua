@@ -7,22 +7,28 @@
 --
 -- Presentation state fields (one preallocated table per keystone, see `Kinds.new_state`):
 -- `visible` whether the ring should be drawn;
--- `phase` `PHASE_ACTIVE` (timed active effect), `PHASE_BUILDING` (resource before an activation),
--- `PHASE_HELD` (held stacks), `PHASE_COOLDOWN` or `PHASE_REPLENISHING`, nil while hidden;
+-- `phase` `PHASE_ACTIVE` (timed active effect, or one that lasts while a resource drains),
+-- `PHASE_BUILDING` (resource before an activation), `PHASE_HELD` (held stacks), `PHASE_COOLDOWN`,
+-- `PHASE_REPLENISHING` or `PHASE_MODE` (the current mode of a keystone with modes), nil while
+-- hidden;
 -- `fill` lit fraction of the ring from 0 to 1;
--- `base` `BASE_ACTIVE` or `BASE_COOLDOWN`, the colour of the lit segments;
--- `countdown` whether the fill is a timed active effect's remaining time, which the near-expiry
--- threshold applies to;
+-- `base` `BASE_ACTIVE`, `BASE_COOLDOWN` or one of `BASE_MODES`, the colour of the lit segments;
+-- `countdown` whether the fill is an active effect's remaining time or resource, which the
+-- near-expiry threshold applies to;
 -- `highlight` `HIGHLIGHT_NONE`, `HIGHLIGHT_NEXT` (only the next expiring stack's share changes
 -- colour), `HIGHLIGHT_SHARED` (the lit segments turn to the expiring colour one after another,
--- so the whole filled area has turned as the shared timer ends) or `HIGHLIGHT_REFILL` (the lit
+-- so the whole filled area has turned as the shared timer ends), `HIGHLIGHT_REFILL` (the lit
 -- segments from `highlight_from` on are a stack still being restored or sweeping in, drawn in the
--- cooldown colour);
+-- cooldown colour) or `HIGHLIGHT_MODE` (the lit segments from `highlight_from` on are drawn in the
+-- colour of `highlight_base`);
 -- `highlight_from` fill fraction from which the highlight starts;
+-- `highlight_base` with `HIGHLIGHT_MODE`: one of `BASE_MODES`, the colour of the highlight;
 -- `expiry` elapsed fraction from 0 to 1 of the timer behind the highlight, nil without valid timing;
 -- `stacks`, `max_stacks` held count and effective maximum, nil in timed phases, so a label can never
 -- show a resource the presentation hides;
 -- `remaining`, `duration` seconds of the timer shown or behind the highlight, nil without one;
+-- `mode` index of the current mode in the entry's `modes`, nil without one;
+-- `empowered` whether the current mode is empowered;
 -- `pulse` whether the tracker noted a transition worth a pulse on this frame; the tracker sets it
 -- after every call, so it holds for exactly the frame of the transition.
 --
@@ -35,10 +41,15 @@ local PlayerUnitStatus = require("scripts/utilities/attack/player_unit_status")
 local Sources = mod:io_dofile("PerfectKeystones/scripts/mods/PerfectKeystones/trackers/PerfectKeystones_sources")
 local Registry = mod._registry
 
+local type = type
+
 local count_of = Sources.count
 local cap_of = Sources.cap
 local is_positive = Sources.is_positive
 local timer_of = Sources.timer
+local fixed_timer_of = Sources.fixed_timer
+local proc_timing_of = Sources.proc_timing
+local ability_resource_fraction_of = Sources.ability_resource_fraction
 
 --- Wielded slot of the Blitz, for Empowered Psionics' gate.
 local SLOT_GRENADE_ABILITY = "slot_grenade_ability"
@@ -55,6 +66,10 @@ local GAIN_SWEEP_DURATION = 0.3
 -- before the below-maximum visibility hides it.
 local FULL_HOLD_DURATION = 1
 
+--- Share of the ring a lingering mode takes when it starts; it empties with the lingering time, so
+-- the current mode always keeps the rest of the ring.
+local LINGER_SHARE = 0.5
+
 local GATE_BLITZ_WIELDED = Registry.GATE_BLITZ_WIELDED
 local VISIBILITY_ALWAYS = Registry.VISIBILITY_ALWAYS
 local DECAY_PROGRESSIVE = Registry.DECAY_PROGRESSIVE
@@ -69,24 +84,36 @@ local PHASE_BUILDING = "building"
 local PHASE_HELD = "held"
 local PHASE_COOLDOWN = "cooldown"
 local PHASE_REPLENISHING = "replenishing"
+local PHASE_MODE = "mode"
 local BASE_ACTIVE = "active"
 local BASE_COOLDOWN = "cooldown"
 local HIGHLIGHT_NONE = "none"
 local HIGHLIGHT_NEXT = "next"
 local HIGHLIGHT_SHARED = "shared"
 local HIGHLIGHT_REFILL = "refill"
+local HIGHLIGHT_MODE = "mode"
+
+--- Colours of the modes of a mode entry, by mode index; a mode entry has at most this many modes.
+local BASE_MODES = {
+    "mode_1",
+    "mode_2",
+    "mode_3"
+}
 
 Kinds.PHASE_ACTIVE = PHASE_ACTIVE
 Kinds.PHASE_BUILDING = PHASE_BUILDING
 Kinds.PHASE_HELD = PHASE_HELD
 Kinds.PHASE_COOLDOWN = PHASE_COOLDOWN
 Kinds.PHASE_REPLENISHING = PHASE_REPLENISHING
+Kinds.PHASE_MODE = PHASE_MODE
 Kinds.BASE_ACTIVE = BASE_ACTIVE
 Kinds.BASE_COOLDOWN = BASE_COOLDOWN
+Kinds.BASE_MODES = BASE_MODES
 Kinds.HIGHLIGHT_NONE = HIGHLIGHT_NONE
 Kinds.HIGHLIGHT_NEXT = HIGHLIGHT_NEXT
 Kinds.HIGHLIGHT_SHARED = HIGHLIGHT_SHARED
 Kinds.HIGHLIGHT_REFILL = HIGHLIGHT_REFILL
+Kinds.HIGHLIGHT_MODE = HIGHLIGHT_MODE
 
 -- ----------------------------------------------------------------------------
 -- State
@@ -103,11 +130,14 @@ Kinds.new_state = function ()
         countdown = false,
         highlight = HIGHLIGHT_NONE,
         highlight_from = 0,
+        highlight_base = nil,
         expiry = nil,
         stacks = nil,
         max_stacks = nil,
         remaining = nil,
         duration = nil,
+        mode = nil,
+        empowered = false,
         pulse = false
     }
 end
@@ -122,11 +152,14 @@ local function _hide(state)
     state.countdown = false
     state.highlight = HIGHLIGHT_NONE
     state.highlight_from = 0
+    state.highlight_base = nil
     state.expiry = nil
     state.stacks = nil
     state.max_stacks = nil
     state.remaining = nil
     state.duration = nil
+    state.mode = nil
+    state.empowered = false
 end
 
 Kinds.hide = _hide
@@ -145,11 +178,14 @@ local function _show_timer(state, phase, base, remaining, duration)
     state.countdown = phase == PHASE_ACTIVE
     state.highlight = HIGHLIGHT_NONE
     state.highlight_from = 0
+    state.highlight_base = nil
     state.expiry = nil
     state.stacks = nil
     state.max_stacks = nil
     state.remaining = remaining
     state.duration = duration
+    state.mode = nil
+    state.empowered = false
 end
 
 --- Shows held stacks as their share of the maximum, without a timer.
@@ -165,11 +201,14 @@ local function _show_stacks(state, phase, count, cap)
     state.countdown = false
     state.highlight = HIGHLIGHT_NONE
     state.highlight_from = 0
+    state.highlight_base = nil
     state.expiry = nil
     state.stacks = count
     state.max_stacks = cap
     state.remaining = nil
     state.duration = nil
+    state.mode = nil
+    state.empowered = false
 end
 
 -- ----------------------------------------------------------------------------
@@ -233,7 +272,7 @@ end
 -- treturn: ?int maximum
 local function _count_and_cap(tracked, buff, ctx)
     local count = count_of(buff)
-    local cap = count and cap_of(buff, tracked.cap, ctx.talent_resource_component)
+    local cap = count and cap_of(buff, tracked.cap, ctx.talent_resource_component, tracked.cap_field)
 
     if not cap then
         return nil, nil
@@ -612,19 +651,74 @@ Kinds.stack_discrete = function (tracked, state, ctx)
     _show_held(tracked, state, ctx, buff, count, cap, PHASE_HELD)
 end
 
+--- Shows the shared expiry of held stacks that are all lost together when the read buff's proc
+-- window ends, which every gain refreshes, such as Radiance's: the filled segments turn to the
+-- expiring colour one after another as the window runs down, as for `stack_shared`.
+-- The window is the proc buff's active start time and active duration. A held count reaches a
+-- client apart from the window's refresh, so an ended window is only shown for the stacks it was
+-- last seen running with: it then shows every segment turned until the game removes the stacks.
+-- Held stacks first seen after their window ended, or a count that changed since, belong to a new
+-- or refreshed window whose refresh has not arrived yet, and are shown without an expiry until it
+-- does.
+-- tab: tracked compiled tracking entry
+-- tab: state presentation state, already showing `count` held stacks
+-- tab: buff the read proc buff
+-- int: count held stacks
+-- number: t latest fixed-step time
+local function _show_proc_window(tracked, state, buff, count, t)
+    if not state.visible or count <= 0 then
+        tracked.window_seen = false
+
+        return
+    end
+
+    local active_start_time, active_duration = proc_timing_of(buff)
+
+    if not active_start_time then
+        return
+    end
+
+    local remaining = active_start_time + active_duration - t
+
+    if remaining > 0 then
+        tracked.window_seen = true
+        tracked.window_count = count
+
+        if remaining > active_duration then
+            remaining = active_duration
+        end
+    elseif tracked.window_seen and count == tracked.window_count then
+        remaining = 0
+    else
+        return
+    end
+
+    state.highlight = HIGHLIGHT_SHARED
+    state.highlight_from = 0
+    state.expiry = 1 - remaining / active_duration
+    state.remaining = remaining
+    state.duration = active_duration
+end
+
 --- `hybrid`: an actual timed active buff takes priority and shows its remaining time; otherwise
 -- the held resource is shown in whole steps by the entry's visibility rules (see `_show_held`),
 -- above zero without a visibility setting. The resource keeps being read while the active phase
 -- hides it, and is shown directly once that phase ends. An entry with `by_slot` shows the resource
--- of the wielded slot, and none in other slots.
+-- of the wielded slot, and none in other slots. An entry with `proc_window` also shows the shared
+-- expiry of its held stacks (see `_show_proc_window`).
 -- tab: tracked compiled tracking entry
 -- tab: state presentation state
 -- tab: ctx frame context
 Kinds.hybrid = function (tracked, state, ctx)
     local found = ctx.found
     local remaining, duration = _active_timer(found, tracked.active, ctx.t)
+    local proc_window = tracked.proc_window
 
     if remaining then
+        if proc_window then
+            tracked.window_seen = false
+        end
+
         _show_timer(state, PHASE_ACTIVE, BASE_ACTIVE, remaining, duration)
 
         return
@@ -651,12 +745,20 @@ Kinds.hybrid = function (tracked, state, ctx)
     end
 
     if not count then
+        if proc_window then
+            tracked.window_seen = false
+        end
+
         _hide(state)
 
         return
     end
 
     _show_held(tracked, state, ctx, buff, count, cap, PHASE_BUILDING)
+
+    if proc_window then
+        _show_proc_window(tracked, state, buff, count, ctx.t)
+    end
 end
 
 --- `proc_cooldown`: a proc's active protection as a countdown, then, with the entry's cooldown
@@ -772,6 +874,152 @@ Kinds.replenishment = function (tracked, state, ctx)
     tracked.valid_t = nil
 
     _hide(state)
+end
+
+--- Returns whether a buff instance started after another one.
+-- tab: buff buff instance
+-- tab: other buff instance
+-- treturn: bool
+local function _started_later(buff, other)
+    local start_time = buff.start_time and buff:start_time()
+    local other_start_time = other.start_time and other:start_time()
+
+    return type(start_time) == "number" and type(other_start_time) == "number" and start_time > other_start_time
+end
+
+--- Returns a mode entry's lingering time from the game's talent settings, resolved once.
+-- tab: tracked compiled tracking entry
+-- treturn: ?number lingering time in seconds
+local function _linger_duration(tracked)
+    local duration = tracked.linger_duration
+
+    if duration == nil then
+        duration = tracked.linger_setting and Sources.talent_setting(tracked.linger_setting) or false
+        tracked.linger_duration = duration
+    end
+
+    return duration or nil
+end
+
+--- `mode`: the current mode of a keystone that switches between modes, such as Spell Slinger's,
+-- as a full ring in the mode's colour; the mode itself has no timer. The current mode is the one
+-- whose `modes` buff is present; while the game switches modes, the old and the new buff coexist
+-- for a fixed step, and the newer one counts. A mode that was left while its effect lingers takes
+-- the leading share of the ring in its own colour: `LINGER_SHARE` of the ring when it starts,
+-- emptying counter-clockwise toward 12 o'clock over the lingering time, which the time label counts
+-- down; with two lingering modes, the one with more time left is shown. Whether the current mode
+-- is empowered is noted for the tracker's pulse; its timer is not known to clients. Hidden before
+-- the first mode.
+-- tab: tracked compiled tracking entry
+-- tab: state presentation state
+-- tab: ctx frame context
+Kinds.mode = function (tracked, state, ctx)
+    local found = ctx.found
+    local modes = tracked.modes
+    local mode, mode_buff
+
+    for i = 1, #modes do
+        local buff = found[modes[i]]
+
+        if buff and (not mode_buff or _started_later(buff, mode_buff)) then
+            mode = i
+            mode_buff = buff
+        end
+    end
+
+    local base = mode and BASE_MODES[mode]
+
+    if not base then
+        _hide(state)
+
+        return
+    end
+
+    local linger = tracked.linger
+    local duration = linger and _linger_duration(tracked)
+    local remaining, linger_mode
+
+    if duration then
+        local t = ctx.t
+
+        for i = 1, #linger do
+            local buff = found[linger[i]]
+
+            -- The current mode's own marker only lingers until the game removes it on re-entry.
+            if buff and i ~= mode then
+                local left = fixed_timer_of(buff, duration, t)
+
+                if left and (remaining == nil or left > remaining) then
+                    remaining = left
+                    linger_mode = i
+                end
+            end
+        end
+    end
+
+    local empower = tracked.empower
+
+    state.visible = true
+    state.phase = PHASE_MODE
+    state.fill = 1
+    state.countdown = false
+    state.expiry = nil
+    state.stacks = nil
+    state.max_stacks = nil
+    state.mode = mode
+    state.empowered = empower ~= nil and found[empower[mode]] and true or false
+
+    local linger_base = linger_mode and BASE_MODES[linger_mode]
+
+    if linger_base then
+        state.base = linger_base
+        state.highlight = HIGHLIGHT_MODE
+        state.highlight_from = LINGER_SHARE * remaining / duration
+        state.highlight_base = base
+        state.remaining = remaining
+        state.duration = duration
+    else
+        state.base = base
+        state.highlight = HIGHLIGHT_NONE
+        state.highlight_from = 0
+        state.highlight_base = nil
+        state.remaining = nil
+        state.duration = nil
+    end
+end
+
+--- `active_resource`: an active effect that lasts while a resource drains, such as Miraculous
+-- Resilience, which ends when Faith runs out. While one of the entry's `active` buffs is present,
+-- the fill is the remaining share of the combat ability's resource, a live gauge that also rises
+-- when the resource is restored, and turns the expiring colour below the near-expiry threshold. It
+-- shows no time, as the resource drains at no fixed rate, and has no cooldown; hidden otherwise.
+-- tab: tracked compiled tracking entry
+-- tab: state presentation state
+-- tab: ctx frame context
+Kinds.active_resource = function (tracked, state, ctx)
+    local fraction = _first(ctx.found, tracked.active) and ability_resource_fraction_of(ctx.ability_extension)
+
+    if not fraction then
+        _hide(state)
+
+        return
+    end
+
+    state.visible = true
+    state.phase = PHASE_ACTIVE
+    state.fill = fraction
+    state.base = BASE_ACTIVE
+    state.countdown = true
+    state.highlight = HIGHLIGHT_NONE
+    state.highlight_from = 0
+    state.highlight_base = nil
+    state.expiry = nil
+    state.stacks = nil
+    state.max_stacks = nil
+    state.remaining = nil
+    state.duration = nil
+    state.mode = nil
+    state.empowered = false
 end
 
 return Kinds

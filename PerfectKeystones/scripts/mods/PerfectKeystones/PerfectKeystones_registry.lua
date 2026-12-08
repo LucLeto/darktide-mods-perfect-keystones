@@ -1,6 +1,7 @@
 --- Keystone registry of Perfect Keystones; every tracked keystone as plain data.
--- Lists all 25 keystones of the seven archetypes as the talent trees of game version 1.13.2 define
--- them (nodes with `type = "keystone"`): 23 that draw a ring and two Arbitrator companion
+-- Lists all 28 keystones of the eight archetypes as the talent trees of game version 1.14.0 define
+-- them (nodes with `type = "keystone"`), plus the Sister Novitiate's Miraculous Resilience, a
+-- regular talent tracked like Until Death: 27 entries that draw a ring and two Arbitrator companion
 -- specialisations, Go Get 'Em! and Unleashed Brutality, that are recognised but deliberately draw
 -- nothing (`kind = KIND_NONE`). Each entry names the buff templates it reads, how they are read and
 -- where its ring is drawn; the game mechanics behind those readings live in
@@ -20,7 +21,18 @@
 -- resource phase of a hybrid);
 -- `by_slot` for a hybrid whose resource depends on the wielded slot: template by slot name;
 -- `cap` where the effective maximum is read, one of the `CAP_*` values;
--- `active` buff templates of a timed active phase (duration kind, and the active phase of a hybrid);
+-- `cap_field` with `CAP_TEMPLATE_FIELD`: the field of the read buff's template that holds the
+-- maximum;
+-- `active` buff templates of a timed active phase (duration kind, and the active phase of a
+-- hybrid), or of the active effect of an `active_resource` entry;
+-- `proc_window` for a hybrid whose held stacks are all lost together when the read buff's proc
+-- window ends, which every gain refreshes: the window's remaining time drives the shared expiry
+-- highlight;
+-- `modes` for a mode entry: buff templates that mark each mode while it is the current one, in the
+-- game's mode order; `linger` the templates that mark a mode that was left while its effect
+-- lingers, and `empower` the templates of each mode's empowered effect, both in the same order;
+-- `linger_setting` with `linger`: path of the lingering time in the game's `TalentSettings`, as
+-- the lingering templates have no duration of their own;
 -- `cooldown_setting`, `visibility_setting`, `gate_setting` ids of the entry's extra settings;
 -- `ring_setting` for an outer ring entry: id of its setting that can move it to the inner ring,
 -- swapping places with the main keystone;
@@ -62,9 +74,12 @@ Registry.KIND_STACK_DISCRETE = "stack_discrete"
 Registry.KIND_HYBRID = "hybrid"
 Registry.KIND_PROC_COOLDOWN = "proc_cooldown"
 Registry.KIND_REPLENISHMENT = "replenishment"
+Registry.KIND_MODE = "mode"
+Registry.KIND_ACTIVE_RESOURCE = "active_resource"
 Registry.KIND_NONE = "none"
 
---- Ring slots: the main keystone inside, Until Death or Lone Wolf in the thin outer ring.
+--- Ring slots: the main keystone inside, Until Death, Lone Wolf or Miraculous Resilience in the
+-- thin outer ring.
 Registry.SLOT_INNER = "inner"
 Registry.SLOT_OUTER = "outer"
 
@@ -74,12 +89,15 @@ Registry.SLOT_OUTER = "outer"
 -- `CAP_MAX_STACKS_CAP` `buff:max_stacks_cap()`, the cap plus extra cap, without the offset;
 -- `CAP_TEMPLATE_DATA` `buff:template_data().max_stacks`, set by the buff's own `start_func`;
 -- `CAP_CHILD_TEMPLATE` `max_stacks` of a parent buff's child template, without the baseline stack;
--- `CAP_TALENT_RESOURCE` the `talent_resource` component's `max_resource`.
+-- `CAP_TALENT_RESOURCE` the `talent_resource` component's `max_resource`;
+-- `CAP_TEMPLATE_FIELD` the field of the buff's template named by the entry's `cap_field`, for a
+-- buff that counts stacks held by another one.
 Registry.CAP_MAX_STACKS = "max_stacks"
 Registry.CAP_MAX_STACKS_CAP = "max_stacks_cap"
 Registry.CAP_TEMPLATE_DATA = "template_data"
 Registry.CAP_CHILD_TEMPLATE = "child_template"
 Registry.CAP_TALENT_RESOURCE = "talent_resource"
+Registry.CAP_TEMPLATE_FIELD = "template_field"
 
 --- Gate conditions: the selected Blitz is wielded.
 Registry.GATE_BLITZ_WIELDED = "blitz_wielded"
@@ -105,6 +123,8 @@ local KIND_STACK_DISCRETE = Registry.KIND_STACK_DISCRETE
 local KIND_HYBRID = Registry.KIND_HYBRID
 local KIND_PROC_COOLDOWN = Registry.KIND_PROC_COOLDOWN
 local KIND_REPLENISHMENT = Registry.KIND_REPLENISHMENT
+local KIND_MODE = Registry.KIND_MODE
+local KIND_ACTIVE_RESOURCE = Registry.KIND_ACTIVE_RESOURCE
 local KIND_NONE = Registry.KIND_NONE
 local SLOT_INNER = Registry.SLOT_INNER
 local SLOT_OUTER = Registry.SLOT_OUTER
@@ -113,6 +133,7 @@ local CAP_MAX_STACKS_CAP = Registry.CAP_MAX_STACKS_CAP
 local CAP_TEMPLATE_DATA = Registry.CAP_TEMPLATE_DATA
 local CAP_CHILD_TEMPLATE = Registry.CAP_CHILD_TEMPLATE
 local CAP_TALENT_RESOURCE = Registry.CAP_TALENT_RESOURCE
+local CAP_TEMPLATE_FIELD = Registry.CAP_TEMPLATE_FIELD
 local DECAY_STABLE = Registry.DECAY_STABLE
 
 --- Settings group of each archetype, in menu order.
@@ -123,7 +144,8 @@ Registry.ARCHETYPES = {
     { name = "psyker", group = "psyker_group" },
     { name = "adamant", group = "adamant_group" },
     { name = "broker", group = "broker_group" },
-    { name = "cryptic", group = "cryptic_group" }
+    { name = "cryptic", group = "cryptic_group" },
+    { name = "dauntless", group = "dauntless_group" }
 }
 
 --- Dropdown options of the ring position settings; the values are the slot names.
@@ -472,6 +494,77 @@ Registry.ENTRIES = {
         visibility_setting = "flensing_protocols_visibility",
         settle = 0.5,
         animate_gains = true
+    },
+    -- Sister Novitiate -------------------------------------------------------
+    {
+        -- The current mode as a full ring in its colour, without a timer; a mode that was left
+        -- lingers as a shrinking arc in its own colour. The icon dummies are only ever added to the
+        -- owner's own buffs, never through coherency, so they mark the player's own mode on a
+        -- client as on a host; the empowered effect is a coherency buff whose timer the server
+        -- keeps, so only its presence is read.
+        id = "spell_slinger",
+        archetype = "dauntless",
+        talent = "dauntless_keystone_spell_slinger",
+        kind = KIND_MODE,
+        slot = SLOT_INNER,
+        detect = { "dauntless_keystone_spell_slinger" },
+        modes = {
+            "dauntless_keystone_spell_slinger_attack_mode_icon_dummy",
+            "dauntless_keystone_spell_slinger_defense_mode_icon_dummy",
+            "dauntless_keystone_spell_slinger_tranquility_mode_icon_dummy"
+        },
+        linger = {
+            "dauntless_keystone_spell_slinger_attack_mode_lingering_display_dummy",
+            "dauntless_keystone_spell_slinger_defense_mode_lingering_display_dummy",
+            "dauntless_keystone_spell_slinger_tranquility_mode_lingering_display_dummy"
+        },
+        empower = {
+            "dauntless_keystone_spell_slinger_attack_mode_empower_increase",
+            "dauntless_keystone_spell_slinger_defense_mode_empower_increase",
+            "dauntless_keystone_spell_slinger_tranquility_mode_empower_increase"
+        },
+        linger_setting = { "dauntless", "keystones", "spell_slinger", "lingering_time" }
+    },
+    {
+        -- The boost after a proc first, otherwise the held stacks, which the parent buff counts
+        -- without the stack buff's baseline. All stacks are lost together when the parent's proc
+        -- window ends, which every staggering hit and block refreshes.
+        id = "radiance",
+        archetype = "dauntless",
+        talent = "dauntless_keystone_radiance",
+        kind = KIND_HYBRID,
+        slot = SLOT_INNER,
+        detect = { "dauntless_keystone_radiance" },
+        active = { "dauntless_keystone_radiance_boost_on_proc" },
+        buffs = { "dauntless_keystone_radiance" },
+        cap = CAP_TEMPLATE_FIELD,
+        cap_field = "radiance_max_stacks",
+        proc_window = true
+    },
+    {
+        -- Stacks from melee kills decay one at a time on a renewable timer; the no-abilities
+        -- modifier raises the cap of the instance.
+        id = "auto_chastise",
+        archetype = "dauntless",
+        talent = "dauntless_keystone_auto_chastise",
+        kind = KIND_STACK_DECAY,
+        slot = SLOT_INNER,
+        detect = { "dauntless_keystone_auto_chastise" },
+        buffs = { "dauntless_keystone_auto_chastise_stack" },
+        cap = CAP_MAX_STACKS_CAP,
+        decay_style = DECAY_STABLE
+    },
+    {
+        -- A regular talent: the protection after a lethal hit, while Faith drains; its fill is the
+        -- remaining Faith. It has no cooldown and no fixed duration.
+        id = "miraculous_resilience",
+        archetype = "dauntless",
+        talent = "dauntless_passive_resist_death",
+        kind = KIND_ACTIVE_RESOURCE,
+        slot = SLOT_OUTER,
+        detect = { "dauntless_passive_resist_death" },
+        active = { "dauntless_passive_resist_death_effect" },
+        ring_setting = "miraculous_resilience_ring"
     }
 }
 
@@ -502,8 +595,27 @@ local EXTRA_SETTINGS = {
     },
     flensing_protocols = {
         { id = "flensing_protocols_visibility", type = "dropdown", default_value = Registry.VISIBILITY_BELOW_MAX, options = VISIBILITY_OPTIONS }
+    },
+    -- The mode colours, in the order of the entry's `modes`; DMF colour pickers with alpha, stored
+    -- as `{ a, r, g, b }`.
+    spell_slinger = {
+        { id = "spell_slinger_attack_color", type = "color", default_value = { 235, 255, 150, 40 }, has_alpha = true },
+        { id = "spell_slinger_defense_color", type = "color", default_value = { 235, 70, 200, 255 }, has_alpha = true },
+        { id = "spell_slinger_tranquility_color", type = "color", default_value = { 235, 110, 225, 130 }, has_alpha = true }
+    },
+    miraculous_resilience = {
+        { id = "miraculous_resilience_ring", type = "dropdown", default_value = Registry.SLOT_OUTER, options = RING_OPTIONS }
     }
 }
+
+--- Extra setting definitions by setting id.
+local EXTRA_BY_ID = {}
+
+for _, extras in pairs(EXTRA_SETTINGS) do
+    for i = 1, #extras do
+        EXTRA_BY_ID[extras[i].id] = extras[i]
+    end
+end
 
 -- ----------------------------------------------------------------------------
 -- Helpers
@@ -535,14 +647,15 @@ Registry.is_renderable = function (entry)
     return entry.kind ~= KIND_NONE
 end
 
---- Returns the DMF widget of an extra setting, as a new table.
+--- Returns the DMF widget of an extra setting, as a new table; a colour's default is copied too.
 -- tab: extra extra setting definition
 -- treturn: tab DMF widget definition
 local function _extra_widget(extra)
     local widget = {
         setting_id = extra.id,
         type = extra.type,
-        default_value = extra.default_value,
+        default_value = _copy(extra.default_value),
+        has_alpha = extra.has_alpha,
         tooltip = extra.id .. "_tooltip"
     }
 
@@ -594,6 +707,13 @@ end
 -- ----------------------------------------------------------------------------
 -- Runtime
 -- ----------------------------------------------------------------------------
+
+--- Returns the default value of an extra setting. Colour tables are shared and must not be written.
+-- string: id setting id
+-- treturn: param default value
+Registry.extra_default = function (id)
+    return EXTRA_BY_ID[id].default_value
+end
 
 --- Adds every entry setting to a settings cache: each default to `settings` by setting id, and each
 -- setting id to `setting_ids`, in menu order.

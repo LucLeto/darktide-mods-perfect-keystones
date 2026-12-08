@@ -1,20 +1,21 @@
 --- The HUD element that draws Perfect Keystones' rings around the crosshair.
 -- Two concentric rings of square segments centred on the screen, like the game's crosshair and
--- Perfect Thrust's ring: the inner ring shows the main keystone, the thin outer ring Until Death or
--- Lone Wolf. Each frame it asks the tracker for the presentation state of each ring and draws it;
--- it contains no keystone mechanics.
+-- Perfect Thrust's ring: the inner ring shows the main keystone, the thin outer ring Until Death,
+-- Lone Wolf or Miraculous Resilience. Each frame it asks the tracker for the presentation state of
+-- each ring and draws it; it contains no keystone mechanics.
 --
 -- Segments light clockwise from the top, so a full ring that empties loses its segments
--- counter-clockwise back toward 12 o'clock. Lit segments use the active colour, or the cooldown
--- colour for a cooldown or recharge; the share of the next expiring stack blends toward the
--- expiring colour as its timer runs down, stacks with a shared timer turn to the expiring colour
--- segment by segment until the whole filled area has turned as they expire, a stack still being
--- restored or sweeping in is drawn in the cooldown colour, and a timed active effect turns the
--- expiring colour for the last part of its duration set by the near-expiry threshold. Unlit
--- segments use the unfilled colour. Each ring pulses briefly when the tracker reports a
--- transition, and can show its stack count right of the rings and its remaining seconds left of
--- them, each label moved by its own offset settings. Both rings keep their geometry when the other
--- one hides, and follow the crosshair together.
+-- counter-clockwise back toward 12 o'clock. Lit segments use the active colour, the cooldown
+-- colour for a cooldown or recharge, or a mode's colour for a keystone with modes; the share of the
+-- next expiring stack blends toward the expiring colour as its timer runs down, stacks with a
+-- shared timer turn to the expiring colour segment by segment until the whole filled area has
+-- turned as they expire, a stack still being restored or sweeping in is drawn in the cooldown
+-- colour, a lingering mode's share is drawn in its own colour ahead of the current mode's, and an
+-- active effect turns the expiring colour for the last part of its duration, or its resource, set
+-- by the near-expiry threshold. Unlit segments use the unfilled colour. Each ring pulses briefly
+-- when the tracker reports a transition, and can show its stack count right of the rings and its
+-- remaining seconds left of them, each label moved by its own offset settings. Both rings keep
+-- their geometry when the other one hides, and follow the crosshair together.
 --
 -- Colours, geometry and labels are only rewritten when the lit count, the highlight, the colour
 -- step, the pulse, the shown value or the settings change; nothing is allocated per frame except a
@@ -22,9 +23,9 @@
 --
 -- Loaded by DMF from the `register_hud_element` call in `PerfectKeystones.lua` and returned as the
 -- `HudElementPerfectKeystones` class, with the crosshair's visibility groups and without the HUD
--- scale. Reads its settings from `mod._settings`, their defaults from `mod._ring_settings` and the
--- ring states from `mod._tracker`, and forwards the game's buff added and removed events to the
--- tracker while it exists.
+-- scale. Reads its settings from `mod._settings`, their defaults from `mod._ring_settings` and
+-- `mod._registry` and the ring states from `mod._tracker`, and forwards the game's buff added and
+-- removed events to the tracker while it exists.
 -- classmod: HudElementPerfectKeystones
 -- author: LucLeto
 local mod = get_mod("PerfectKeystones")
@@ -34,6 +35,7 @@ local UIWidget = require("scripts/managers/ui/ui_widget")
 local UIWorkspaceSettings = require("scripts/settings/ui/ui_workspace_settings")
 local Tracker = mod._tracker
 local RingSettings = mod._ring_settings
+local Registry = mod._registry
 
 local math_clamp = math.clamp
 local math_cos = math.cos
@@ -50,10 +52,27 @@ local type = type
 -- ----------------------------------------------------------------------------
 
 --- Presentation state values, as `trackers/PerfectKeystones_kinds.lua` defines them.
+local BASE_ACTIVE = "active"
 local BASE_COOLDOWN = "cooldown"
 local HIGHLIGHT_NONE = "none"
 local HIGHLIGHT_SHARED = "shared"
 local HIGHLIGHT_REFILL = "refill"
+local HIGHLIGHT_MODE = "mode"
+
+--- Mode index of each mode base, as the kinds' `BASE_MODES` define them.
+local MODE_BASE_INDEX = {
+    mode_1 = 1,
+    mode_2 = 2,
+    mode_3 = 3
+}
+
+--- Colour setting of each mode index: the Spell Slinger's attack, defense and tranquility colours,
+-- in the order of the registry entry's `modes`.
+local MODE_COLOR_IDS = {
+    "spell_slinger_attack_color",
+    "spell_slinger_defense_color",
+    "spell_slinger_tranquility_color"
+}
 
 --- Number of segments in each ring, the first one at the top and the rest clockwise.
 -- Fixed so the widget passes can be built once; the angle of segment `i` is
@@ -75,7 +94,8 @@ local CROSSHAIR_SNAP_DT = 1
 --- Steps of the blend from the active to the expiring colour; the colours are rewritten once per step.
 local COLOR_STEPS = 32
 
---- Render cache step of a refill highlight, apart from every blend step.
+--- Render cache step of a refill highlight, apart from every blend step. A mode highlight of mode
+-- `k` uses `REFILL_STEP - k`, apart from both.
 local REFILL_STEP = -1
 
 --- Label box size, font size and distance from the outer ring's outer edge, at 1080p.
@@ -207,6 +227,23 @@ local function _number_setting(settings, id)
     return value
 end
 
+--- Returns the colour of a presentation base: the active colour, the cooldown colour or a mode's
+-- colour.
+-- tab: self the HUD element
+-- string: base presentation base
+-- treturn: tab `{ a, r, g, b }` colour
+local function _base_color(self, base)
+    if base == BASE_ACTIVE then
+        return self._active_color
+    elseif base == BASE_COOLDOWN then
+        return self._cooldown_color
+    end
+
+    local mode_index = MODE_BASE_INDEX[base]
+
+    return mode_index and self._mode_colors[mode_index] or self._active_color
+end
+
 --- Returns the text pass of one label.
 -- The inner ring's labels sit just below the horizontal axis, the outer ring's just above it; the
 -- stack count is left-aligned right of the rings, the remaining seconds right-aligned left of them.
@@ -319,6 +356,12 @@ HudElementPerfectKeystones.init = function (self, parent, draw_layer, start_scal
     self._unfilled_color = { 0, 0, 0, 0 }
     self._expiring_color = { 0, 0, 0, 0 }
     self._cooldown_color = { 0, 0, 0, 0 }
+    self._mode_colors = {}
+
+    for i = 1, #MODE_COLOR_IDS do
+        self._mode_colors[i] = { 0, 0, 0, 0 }
+    end
+
     self._near_threshold = 0
     self._following_crosshair = false
     self._crosshair_x = 0
@@ -555,14 +598,15 @@ end
 
 --- Colours a ring's segments for its presentation state, when anything drawn changed since the
 -- last call.
--- Lit segments before the highlight use the base colour (the expiring colour in a timed active
--- effect's near-expiry part); unlit segments use the unfilled colour. The highlight depends on its
--- mode: the next expiring stack's share uses the active colour blended toward the expiring colour by
--- the state's elapsed timer fraction, in `COLOR_STEPS` steps; with a shared timer, the lit segments
+-- Lit segments before the highlight use the base colour (the expiring colour in an active effect's
+-- near-expiry part); unlit segments use the unfilled colour. The highlight depends on its mode: the
+-- next expiring stack's share uses the active colour blended toward the expiring colour by the
+-- state's elapsed timer fraction, in `COLOR_STEPS` steps; with a shared timer, the lit segments
 -- turn to the expiring colour one after another, from the end of the filled area back toward 12
 -- o'clock, so the share of turned segments is the elapsed fraction and the last one turns as the
 -- stacks expire. More stacks light more segments, which then turn faster. A refill highlight draws
 -- the lit segments from its start, a stack still being restored or sweeping in, in the cooldown
+-- colour; a mode highlight draws them, the current mode behind a lingering one, in that mode's
 -- colour.
 -- tab: slot per-ring display state
 -- tab: ring_state presentation state
@@ -578,6 +622,13 @@ HudElementPerfectKeystones._refresh_ring = function (self, slot, ring_state)
     if highlight == HIGHLIGHT_REFILL and lit > 0 then
         highlight_start = _lit_count(ring_state.highlight_from) + 1
         step = REFILL_STEP
+    elseif highlight == HIGHLIGHT_MODE and lit > 0 then
+        local mode_index = MODE_BASE_INDEX[ring_state.highlight_base]
+
+        if mode_index then
+            highlight_start = _lit_count(ring_state.highlight_from) + 1
+            step = REFILL_STEP - mode_index
+        end
     elseif highlight ~= HIGHLIGHT_NONE and expiry and lit > 0 then
         local elapsed = math_clamp(expiry, 0, 1)
 
@@ -610,10 +661,8 @@ HudElementPerfectKeystones._refresh_ring = function (self, slot, ring_state)
 
     if near then
         base_color = self._expiring_color
-    elseif base == BASE_COOLDOWN then
-        base_color = self._cooldown_color
     else
-        base_color = self._active_color
+        base_color = _base_color(self, base)
     end
 
     local highlight_color = slot.blend_color
@@ -621,6 +670,8 @@ HudElementPerfectKeystones._refresh_ring = function (self, slot, ring_state)
     if highlight_start <= lit then
         if step == REFILL_STEP then
             highlight_color = self._cooldown_color
+        elseif step < REFILL_STEP then
+            highlight_color = self._mode_colors[REFILL_STEP - step]
         else
             local active_color = self._active_color
             local expiring_color = self._expiring_color
@@ -659,7 +710,8 @@ end
 -- With `show_stack_label` on, the stack label shows the held stacks of a state that has them; with
 -- `show_time_label` on, the time label shows the seconds of the timer shown or behind the
 -- highlight, with tenths below `LABEL_TENTHS_BELOW` seconds. Timed phases carry no stack count, so
--- a resource the ring hides is never shown either. Both labels take the ring's base colour.
+-- a resource the ring hides is never shown either. Both labels take the ring's base colour, a
+-- lingering mode's colour while its time is shown.
 -- tab: slot per-ring display state
 -- tab: ring_state presentation state
 -- tab: settings `mod._settings`
@@ -696,7 +748,7 @@ HudElementPerfectKeystones._refresh_labels = function (self, slot, ring_state, s
     local widget = slot.widget
     local content = widget.content
     local style = widget.style
-    local color = base == BASE_COOLDOWN and self._cooldown_color or self._active_color
+    local color = _base_color(self, base)
 
     content[STACK_LABEL_ID] = stacks and string_format("%d", stacks) or ""
     content[TIME_LABEL_ID] = seconds_text
@@ -795,6 +847,14 @@ HudElementPerfectKeystones._apply_display_settings = function (self, settings)
     _copy_setting_color(self._unfilled_color, settings.unfilled_color, UNFILLED_COLOR)
     _copy_setting_color(self._expiring_color, settings.expiring_color, EXPIRING_COLOR)
     _copy_setting_color(self._cooldown_color, settings.cooldown_color, COOLDOWN_COLOR)
+
+    local mode_colors = self._mode_colors
+
+    for i = 1, #MODE_COLOR_IDS do
+        local id = MODE_COLOR_IDS[i]
+
+        _copy_setting_color(mode_colors[i], settings[id], Registry.extra_default(id))
+    end
 
     self._near_threshold = math_clamp(_number_setting(settings, "near_expiry_threshold"), 0, 100) / 100
 

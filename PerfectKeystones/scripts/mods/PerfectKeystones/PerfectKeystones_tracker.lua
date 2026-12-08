@@ -19,20 +19,21 @@
 -- parsing the profile. Talent variants and upgrades are read from the observed buff instances.
 --
 -- Each ring has a fixed owner: the inner ring the first selected and enabled main keystone, the
--- thin outer ring Until Death (Zealot) or Lone Wolf (Arbitrator), in registry order; a second
--- keystone whose ring position setting is the inner ring swaps places with the main keystone. The
--- talent trees allow only one main keystone per character, so ownership never alternates between
--- frames, and one ring hiding never moves or takes over the other. Go Get 'Em! and Unleashed
--- Brutality have no ring; their buffs are only watched for the debug output.
+-- thin outer ring Until Death (Zealot), Lone Wolf (Arbitrator) or Miraculous Resilience (Sister
+-- Novitiate), in registry order; a second keystone whose ring position setting is the inner ring
+-- swaps places with the main keystone. The talent trees allow only one main keystone per
+-- character, so ownership never alternates between frames, and one ring hiding never moves or
+-- takes over the other. Go Get 'Em! and Unleashed Brutality have no ring; their buffs are only
+-- watched for the debug output.
 --
 -- Every keystone's state is derived from the game's current values each frame, with no timers of
 -- its own, so tracking never pauses or restarts while a ring is hidden, disabled or off screen.
 -- While the player is captured (hogtied), both rings hide, as the game's own ability displays do;
 -- the keystones keep being tracked, and after the rescue the rings return without pulses.
 -- The tracker also notes each keystone's transitions: activation, a refreshed countdown, the switch
--- from active to cooldown, reaching the maximum and, with the `pulse_on_stack_change` setting, any
--- stack change set its `pulse` flag for that frame; with `debug_logging` on, phase
--- changes are written to the log.
+-- from active to cooldown, reaching the maximum, a new or empowered mode and, with the
+-- `pulse_on_stack_change` setting, any stack change set its `pulse` flag for that frame; with
+-- `debug_logging` on, phase and mode changes are written to the log.
 --
 -- Loaded by `PerfectKeystones.lua` through `mod:io_dofile` and stored as `mod._tracker`; the HUD
 -- element calls `refresh` once per frame. Only game state is read, and all state lives in module
@@ -92,11 +93,12 @@ local Tracker = {}
 -- `tracked` compiled entries of the keystones with a ring, in registry order;
 -- `static` compiled entries of the keystones without a ring (debug output only).
 -- A compiled entry holds the registry fields the kinds read, its buff templates as watch indices
--- (`detect`, `buffs`, `active`, `by_slot`), its presentation `state` and its transition and debug
--- bookkeeping (`selected`, `last_visible`, `last_phase`, `last_stacks`, `last_remaining`), plus
--- `seen_buff`, `seen_t`, `valid_t` and the refill bookkeeping (`observed_count`, `gain_t`,
--- `loss_t`, `sweep_from`, `shown_held`, `full_t`, and `restore_interval`, resolved once) for the
--- kinds.
+-- (`detect`, `buffs`, `active`, `by_slot`, `modes`, `linger`, `empower`), its presentation `state`
+-- and its transition and debug bookkeeping (`selected`, `last_visible`, `last_phase`,
+-- `last_stacks`, `last_remaining`, `last_mode`, `last_empowered`), plus `seen_buff`, `seen_t`,
+-- `valid_t`, `window_seen`, `window_count` and the refill bookkeeping (`observed_count`,
+-- `gain_t`, `loss_t`, `sweep_from`, `shown_held`, `full_t`, and `restore_interval` and
+-- `linger_duration`, resolved once) for the kinds.
 local ARCHETYPE_DATA = {}
 
 --- Largest watch index of any archetype; the size of the `found` table.
@@ -140,6 +142,8 @@ local function _compile_entry(data, entry)
         kind = Kinds[entry.kind],
         slot = entry.slot,
         cap = entry.cap,
+        cap_field = entry.cap_field,
+        proc_window = entry.proc_window or false,
         decay_style = entry.decay_style,
         cooldown_setting = entry.cooldown_setting,
         ring_setting = entry.ring_setting,
@@ -152,9 +156,14 @@ local function _compile_entry(data, entry)
         restore_progress = entry.restore_progress or false,
         restore_setting = entry.restore_setting,
         restore_interval = nil,
+        linger_setting = entry.linger_setting,
+        linger_duration = nil,
         detect = _watch_indices(data, entry.detect),
         buffs = _watch_indices(data, entry.buffs),
         active = _watch_indices(data, entry.active),
+        modes = _watch_indices(data, entry.modes),
+        linger = _watch_indices(data, entry.linger),
+        empower = _watch_indices(data, entry.empower),
         by_slot = nil,
         state = Kinds.new_state(),
         selected = false,
@@ -162,9 +171,13 @@ local function _compile_entry(data, entry)
         last_phase = nil,
         last_stacks = nil,
         last_remaining = nil,
+        last_mode = nil,
+        last_empowered = false,
         seen_buff = nil,
         seen_t = 0,
         valid_t = nil,
+        window_seen = false,
+        window_count = nil,
         observed_count = nil,
         gain_t = nil,
         loss_t = nil,
@@ -280,9 +293,13 @@ local function _reset_entries(data)
             compiled.last_phase = nil
             compiled.last_stacks = nil
             compiled.last_remaining = nil
+            compiled.last_mode = nil
+            compiled.last_empowered = false
             compiled.seen_buff = nil
             compiled.seen_t = 0
             compiled.valid_t = nil
+            compiled.window_seen = false
+            compiled.window_count = nil
             compiled.observed_count = nil
             compiled.gain_t = nil
             compiled.loss_t = nil
@@ -442,7 +459,13 @@ local function _debug_phase(compiled)
 
     local detail
 
-    if entry_state.stacks then
+    if entry_state.mode then
+        detail = string_format("mode %d%s", entry_state.mode, entry_state.empowered and ", empowered" or "")
+
+        if entry_state.remaining then
+            detail = string_format("%s, lingering %.2f/%.2fs", detail, entry_state.remaining, entry_state.duration)
+        end
+    elseif entry_state.stacks then
         detail = string_format("%d/%d", entry_state.stacks, entry_state.max_stacks)
 
         if entry_state.remaining then
@@ -450,6 +473,9 @@ local function _debug_phase(compiled)
         end
     elseif entry_state.remaining then
         detail = string_format("%.2f/%.2fs", entry_state.remaining, entry_state.duration)
+    elseif entry_state.countdown then
+        -- An active effect that lasts while a resource drains: its fill is the resource.
+        detail = string_format("%.0f%%", entry_state.fill * 100)
     else
         detail = "-"
     end
@@ -458,9 +484,9 @@ local function _debug_phase(compiled)
 end
 
 --- Notes a keystone's transitions after its kind ran: sets its `pulse` flag on activation, a
--- refreshed countdown, the switch from active to cooldown, reaching its maximum and, with the
--- `pulse_on_stack_change` setting, any stack change, and logs phase changes. The first refresh
--- after a bind notes nothing.
+-- refreshed countdown, the switch from active to cooldown, reaching its maximum, a new mode, an
+-- empowered mode and, with the `pulse_on_stack_change` setting, any stack change, and logs phase
+-- and mode changes. The first refresh after a bind notes nothing.
 -- tab: compiled compiled entry
 -- tab: settings `mod._settings`
 local function _note_transitions(compiled, settings)
@@ -469,6 +495,8 @@ local function _note_transitions(compiled, settings)
     local last_phase = compiled.last_phase
     local stacks = entry_state.stacks
     local last_stacks = compiled.last_stacks
+    local mode = entry_state.mode
+    local empowered = entry_state.empowered
     local pulse = false
 
     if entry_state.visible and not state.fresh then
@@ -485,11 +513,15 @@ local function _note_transitions(compiled, settings)
                 pulse = true
             end
         end
+
+        if mode and (mode ~= compiled.last_mode or empowered and not compiled.last_empowered) then
+            pulse = true
+        end
     end
 
     entry_state.pulse = pulse
 
-    if settings.debug_logging and (entry_state.visible ~= compiled.last_visible or phase ~= last_phase) then
+    if settings.debug_logging and (entry_state.visible ~= compiled.last_visible or phase ~= last_phase or mode ~= compiled.last_mode or empowered ~= compiled.last_empowered) then
         _debug_phase(compiled)
     end
 
@@ -497,6 +529,8 @@ local function _note_transitions(compiled, settings)
     compiled.last_phase = phase
     compiled.last_stacks = stacks
     compiled.last_remaining = entry_state.remaining
+    compiled.last_mode = mode
+    compiled.last_empowered = empowered
 end
 
 --- Updates every keystone of the bound player and returns the presentation state of each ring.

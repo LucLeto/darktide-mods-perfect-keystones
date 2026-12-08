@@ -1,9 +1,9 @@
 # darktide-mods-perfect-keystones
-Perfect Keystones adds a small ring around the crosshair that tracks your class **keystone**: how long a timed effect still runs, how many stacks you hold and when the next one will expire, how far a resource has built up before an activation, Until Death's protection and cooldown, and Lone Wolf's time to the next Blitz charge. The game's buff bar shows the same effects as small icons at the edge of the screen; the ring puts them where you are already looking.
+Perfect Keystones adds a small ring around the crosshair that tracks your class **keystone**: how long a timed effect still runs, how many stacks you hold and when the next one will expire, how far a resource has built up before an activation, the mode a keystone is in, Until Death's protection and cooldown, Lone Wolf's time to the next Blitz charge, and the Faith left while Miraculous Resilience keeps you alive. The game's buff bar shows the same effects as small icons at the edge of the screen; the ring puts them where you are already looking.
 
-It tracks 23 keystones across all seven classes. Go Get 'Em! and Unleashed Brutality, the Arbitrator's Cyber-Mastiff keystones, have nothing to track and are ignored.
+It tracks 26 keystones across all eight classes, and the Sister Novitiate's Miraculous Resilience talent. Go Get 'Em! and Unleashed Brutality, the Arbitrator's Cyber-Mastiff keystones, have nothing to track and are ignored.
 
-The mod is purely visual. It never changes buffs, procs, cooldowns or inputs, and it hooks no game function: it only reads your character's buffs, its talent resource and inventory, and your Blitz charges.
+The mod is purely visual. It never changes buffs, procs, cooldowns or inputs, and it hooks no game function: it only reads your character's buffs, its talent resource and inventory, your Blitz charges and your Faith.
 
 The ring style follows [Perfect Thrust](https://github.com/LucLeto/darktide-mods-perfect-thrust), and both mods can run at the same time (see [Perfect Thrust](#perfect-thrust)). With [UI Throttle](https://www.nexusmods.com/warhammer40kdarktide/mods/1386) installed, the rings keep updating every frame (see [UI Throttle](#ui-throttle)).
 
@@ -19,22 +19,25 @@ The rings sit around the crosshair, made of the same square segments as Perfect 
 | Stacks or resources without a timer | Each held stack fills its share, in whole steps |
 | Cooldown, next Blitz charge | Light blue ring that empties counter-clockwise |
 | Stack being restored (Feel No Pain, Focus Target!) | The next stack's share fills in light blue over the restore interval and turns purple when the stack returns |
+| Current mode (Sainted Reliquae) | Full ring in the mode's colour. A mode you left whose effect lingers takes the start of the ring in its own colour, half of it at first, and empties counter-clockwise until its effect ends |
+| Effect that lasts while a resource drains (Miraculous Resilience) | Purple ring filled by the resource left; it turns red-orange below the near-expiry share and shows no time |
 | Nothing to show | Hidden |
 
-A ring pulses briefly when an effect activates, is refreshed, switches to its cooldown or reaches its maximum stacks. Optionally it can also pulse on every stack change, and show the stack count right of the rings and the remaining seconds left of them, each label movable with its own offsets. The inner ring's labels sit just below the rings' centre line, the outer ring's just above it.
+A ring pulses briefly when an effect activates, is refreshed, switches to its cooldown or reaches its maximum stacks, and when a mode changes or becomes empowered. Optionally it can also pulse on every stack change, and show the stack count right of the rings and the remaining seconds left of them, each label movable with its own offsets. The inner ring's labels sit just below the rings' centre line, the outer ring's just above it.
 
 ### Two rings
 
-Two classes can take a second keystone next to their main one. Each keystone then has its own fixed ring:
+Three classes can take a second keystone, or a talent tracked like one, next to their main keystone. Each then has its own fixed ring:
 
 | Class | Inner ring | Thin outer ring |
 | --- | --- | --- |
 | Zealot | Blazing Piety, Martyrdom or Inexorable Judgement | Until Death |
 | Arbitrator | Execution Order, Terminus Warrant or Forceful | Lone Wolf |
+| Sister Novitiate | Sainted Reliquae, God Emperor's Beacon or Auto-Chastise | Miraculous Resilience |
 
 Both rings are tracked and drawn independently: one never hides, replaces or resets the other, and a ring that hides leaves the other exactly where it is. Every other class has one keystone and uses the inner ring only.
 
-Until Death and Lone Wolf each have a `Ring position` setting. Set to `Inner ring`, the second keystone swaps places with the main keystone, which then uses the outer ring. Each ring keeps its own size, thickness and label position.
+Until Death, Lone Wolf and Miraculous Resilience each have a `Ring position` setting. Set to `Inner ring`, the second keystone swaps places with the main keystone, which then uses the outer ring. Each ring keeps its own size, thickness and label position.
 
 ## What it tracks
 
@@ -45,12 +48,14 @@ Every value is read from the game while you play: stack counts, maximums and dur
 | Model | Meaning | Keystones |
 | --- | --- | --- |
 | Timed buff | One buff with a remaining time; a refresh restarts it | Execution Order |
-| Individual stack decay | Stacks expire one at a time on a timer that restarts after every gain or loss | Marksman's Focus, Warp Siphon, Disrupt Destiny, Forceful, Chemical Dependency, Redline Capacitors |
+| Individual stack decay | Stacks expire one at a time on a timer that restarts after every gain or loss | Marksman's Focus, Warp Siphon, Disrupt Destiny, Forceful, Chemical Dependency, Redline Capacitors, Auto-Chastise |
 | Shared refreshable timer | All stacks expire together when their common timer runs out; gaining a stack refreshes it | Heavy Hitter, Burst Limiter Override, Vulture's Mark |
 | Discrete stacks | Held stacks or resources without a timer | Focus Target!, Martyrdom, Feel No Pain, Empowered Psionics, Flensing Protocols |
-| Hybrid | A resource builds up; once the timed active buff runs, its remaining time takes priority and the rebuilt resource stays hidden until it ends | Weapons Specialist, Blazing Piety, Inexorable Judgement, Terminus Warrant, Adrenaline Frenzy, Power Overload |
+| Hybrid | A resource builds up; once the timed active buff runs, its remaining time takes priority and the rebuilt resource stays hidden until it ends | Weapons Specialist, Blazing Piety, Inexorable Judgement, Terminus Warrant, Adrenaline Frenzy, Power Overload, God Emperor's Beacon (its stacks also share one refreshable timer) |
 | Proc cooldown | A protection countdown, then its cooldown | Until Death |
 | Next-charge replenishment | The time until the next automatic Blitz charge | Lone Wolf |
+| Mode | The current mode, which has no timer, in its own colour; a mode that was left lingers with its remaining time | Sainted Reliquae |
+| Draining resource | An effect that lasts until a resource runs out: the resource left, without a time | Miraculous Resilience |
 | Ignored | Cyber-Mastiff keystones with nothing to track | Go Get 'Em!, Unleashed Brutality |
 
 ### Keystones
@@ -62,7 +67,7 @@ Every value is read from the game while you play: stack counts, maximums and dur
 | Veteran | Weapons Specialist | The active buff of the wielded weapon's remaining time; otherwise the resources stored for your next weapon switch; new resources sweep in | With a buff or resources (or only below a full pool) |
 | Zealot | Until Death | Outer ring: the protection's countdown after it saved you (8 s), or after your combat ability with the Zealous Pilgrim modifier (4 s), then the cooldown in the cooldown colour | During a protection, and until it is ready again |
 | Zealot | Blazing Piety | Fury (25) before activation; while the personal buff runs, its remaining time | With Fury or the buff |
-| Zealot | Martyrdom | Stacks from missing health segments against the keystone's maximum of 5, so a full ring always means full strength; new stacks sweep in | With stacks (or only below the maximum) |
+| Zealot | Martyrdom | Stacks from missing wounds against the keystone's maximum of 5, so a full ring always means full strength; new stacks sweep in | With stacks (or only below the maximum) |
 | Zealot | Inexorable Judgement | Held Momentum (20); while active, its remaining time (6 s, or 10 s with the upgrade), however many stacks it was activated with | With Momentum or while active |
 | Ogryn | Heavy Hitter | Held stacks (8); the filled segments turn red-orange one by one as the shared timer runs down | With stacks |
 | Ogryn | Burst Limiter Override | Held damage stacks from ranged kills (10); the filled segments turn red-orange one by one as the shared timer runs down | With stacks |
@@ -81,8 +86,12 @@ Every value is read from the game while you play: stack counts, maximums and dur
 | Skitarius | Redline Capacitors | Held stacks (4, or 5 with the upgrade); the next stack's share warns before it decays | With stacks |
 | Skitarius | Power Overload | Your charge toward the next overload (30); while the Power Overload buff is on you, its remaining time, also when an ally triggered it | With charge or the buff |
 | Skitarius | Flensing Protocols | Strength stacks (6, or 8 with the upgrade) in whole steps; regained stacks sweep in | Below the maximum, including 0 (or always) |
+| Sister Novitiate | Sainted Reliquae | The current mode as a full ring in its colour: Attack Mode after your Primary Act of Faith, Defence Mode after your Secondary Act of Faith, and Tranquility Mode with Battlefield Meditation; with Echoes of Faith, the mode you left lingers in its colour (10 s); pulses when the mode changes or becomes empowered | From your first mode |
+| Sister Novitiate | God Emperor's Beacon | Held stacks (25) toward the activation; the filled segments turn red-orange one by one as the shared timer (8 s) runs down; after the activation, the boost's remaining time (8 s) | With stacks or the boost |
+| Sister Novitiate | Auto-Chastise | Held stacks from melee kills (12, or 20 with Catechism of Austerity and an empty ability slot; 5 s each); the next stack's share warns before it decays | With stacks |
+| Sister Novitiate | Miraculous Resilience | Outer ring: while the protection keeps you alive after a lethal hit, the Faith it drains (10 per second) until you are knocked down; red-orange below the near-expiry share | During the protection |
 
-The numbers in brackets are the values of game version 1.13.2, for orientation; the mod reads them from the game.
+The numbers in brackets are the values of game version 1.14.0, for orientation; the mod reads them from the game.
 
 * **Hybrid keystones show one thing at a time.** While the active buff runs, its countdown takes the ring, and resources you rebuild meanwhile stay hidden, also from the stack label. When it ends, the ring switches straight to the resource you hold now.
 * **Weapons Specialist and Terminus Warrant** show the pool for your *next* switch: with your melee weapon out, the resources that the switch to ranged will use, and the other way round. With the Blitz or an item in hand, no pool is shown.
@@ -91,11 +100,14 @@ The numbers in brackets are the values of game version 1.13.2, for orientation; 
 * **Refill of Feel No Pain and Focus Target!** Feel No Pain restores one stack 2 s after your last lost and your last restored stack, and keeps restarting that timer while you are knocked down; Focus Target! gains one stack 1.5 s after its last change, such as a gained stack or a tag that used your stacks. Your client is not sent these timers, so the mod rebuilds them from the losses and gains it sees, which arrive with the same delay as the new stack. The next stack's share fills in light blue over those 2 s, the remaining seconds label counts down to it, and the share turns purple when the stack actually arrives. Until the mod has seen a stack come or go, for example right after enabling it, no refill is shown.
 * **Until Death** is hidden while it is ready. With `Show cooldown` off, it hides as soon as the protection ends.
 * **Zealous Pilgrim**, the Until Death modifier, grants a shorter protection when you use your combat ability (with Shroudfield when its stealth ends, with Chorus when the channel ends). It is a separate buff that does not start Until Death's cooldown, so it shows as its own purple countdown, also while the cooldown runs, and the cooldown display continues afterwards. If both protections run at once, the ring shows the one with more time left.
+* **Sainted Reliquae** has no timer of its own: your mode lasts until your next Act of Faith switches it. The ring therefore stays full in the mode's colour, which you can choose per mode. Your Primary Act of Faith enters Attack Mode and your Secondary Act of Faith Defence Mode; with Battlefield Meditation, performing the same Act of Faith a second time enters Tranquility Mode. With Echoes of Faith, the effect of the mode you left lingers for 10 s: its colour then takes the start of the ring, half of it at first, and empties counter-clockwise back to 12 o'clock, and the remaining seconds label counts it down. With two lingering modes, the one with more time left is shown. With Empowerment Through Repetition, performing the same Act of Faith again empowers the mode: the ring pulses, but shows no countdown, as the game does not send that timer to your client.
+* **God Emperor's Beacon** shows its stacks building toward the activation, which needs all 25 stacks and an Act of Faith spending at least 15 Faith. Every Staggering Attack and every blocked attack refreshes their shared timer, also at 25 stacks; when it runs out, all stacks are lost at once. After the activation, the boost's countdown takes the ring, and stacks you build meanwhile stay hidden until it ends.
+* **Miraculous Resilience** has no cooldown and no fixed duration: after it saved you, Faith drains by 10 per second, while regeneration, kills and spending also change it, until you are knocked down at zero. The outer ring is therefore filled by your Faith rather than a time, and turns red-orange below the `Near-expiry warning` share.
 
 <details>
 <summary>Buff templates (for modders)</summary>
 
-A keystone counts as selected while its controller or passive buff is present, so talents disabled by a game mode and talent changes are followed as the game applies them. Your buffs are scanned once when you join a mission or respawn; after that the game's `event_player_buff_added` and `event_player_buff_removed` events, which the game's own buff bar listens to as well, keep the watched buffs current, so nothing is scanned per frame and no game function is hooked. Counts come from `visual_stack_count()`, which already handles talent resources, parent buffs, stack offsets and custom counts. Timers are `start_time() + duration()` against `FixedFrame.get_latest_fixed_time()`, the clock the buffs use; `duration()` includes extra duration a talent added to the instance.
+A keystone counts as selected while its controller or passive buff is present, so talents disabled by a game mode and talent changes are followed as the game applies them. Your buffs are scanned once when you join a mission or respawn; after that the game's `event_player_buff_added` and `event_player_buff_removed` events, which the game's own buff bar listens to as well, keep the watched buffs current, so nothing is scanned per frame and no game function is hooked. Counts come from `visual_stack_count()`, which already handles talent resources, parent buffs, stack offsets and custom counts. Timers are `start_time() + duration()` against `FixedFrame.get_latest_fixed_time()`, the clock the buffs use; `duration()` includes extra duration a talent added to the instance. Sainted Reliquae's lingering markers have no duration of their own; they are timed from `start_time()` and the game's `TalentSettings.dauntless.keystones.spell_slinger.lingering_time`. God Emperor's Beacon's shared timer is its controller's proc window, `active_start_time() + _active_duration()`. Faith comes from the ability extension's `remaining_ability_resource_percentage("combat_ability")`, which the game's own Faith bar reads.
 
 | Keystone | Selected by | Read | Maximum |
 | --- | --- | --- | --- |
@@ -123,6 +135,12 @@ A keystone counts as selected while its controller or passive buff is present, s
 | Redline Capacitors | `cryptic_redline` | `cryptic_redline_stack` | `max_stacks_cap()` |
 | Power Overload | `cryptic_overload_keystone` | active: `cryptic_overload_keystone_allies_buff`; resource: `cryptic_overload_keystone_stack` | `max_stacks_cap()` |
 | Flensing Protocols | `cryptic_dissector` | `cryptic_dissector_stack` | `max_stacks_cap()` |
+| Sainted Reliquae | `dauntless_keystone_spell_slinger` | mode: `dauntless_keystone_spell_slinger_attack_mode_icon_dummy`, `_defense_mode_icon_dummy`, `_tranquility_mode_icon_dummy` (the newest counts); lingering: `…_attack_mode_lingering_display_dummy` and the same for the other modes; empowered: the current mode's `…_empower_increase` | - |
+| God Emperor's Beacon | `dauntless_keystone_radiance` | active: `dauntless_keystone_radiance_boost_on_proc`; stacks: same buff, whose `visual_stack_count()` leaves out the stack buff's baseline; shared timer: same buff's proc window | template field `radiance_max_stacks` |
+| Auto-Chastise | `dauntless_keystone_auto_chastise` | `dauntless_keystone_auto_chastise_stack` | `max_stacks_cap()` |
+| Miraculous Resilience | `dauntless_passive_resist_death` | active: `dauntless_passive_resist_death_effect`; fill: Faith | - |
+
+The mode icon markers are added only to your own buffs, never through coherency, so an ally's mode cannot show in your ring; the controller's `template_data` is not read, as most of it exists only on the server.
 
 The renderer also supports a progressive style for stacks that expire one at a time, where the next stack's share drains instead of changing colour (`decay_style = "progressive"` in the registry). Every keystone above uses the stable style, so the style has no setting.
 
@@ -141,7 +159,7 @@ The renderer also supports a progressive style for stacks that expire one at a t
 | Outer ring thickness | 2 | 1-10 px per outer ring segment at 1080p |
 | Horizontal offset | 0 | -960 to 960 px from the screen centre, or from the crosshair with `Follow crosshair` on |
 | Vertical offset | 0 | -540 to 540 px from the screen centre, or from the crosshair with `Follow crosshair` on |
-| Pulse | On | Briefly enlarges a ring's segments on activation, refresh, the switch to the cooldown and reaching the maximum stacks |
+| Pulse | On | Briefly enlarges a ring's segments on activation, refresh, the switch to the cooldown and reaching the maximum stacks, and when a mode changes or becomes empowered |
 | Pulse on every stack change | Off | With `Pulse` on, also pulses whenever a stack is gained or lost |
 | Show stack count | Off | Number of held stacks, right of the rings |
 | &nbsp;&nbsp;Horizontal offset, Vertical offset | 0, 0 | -200 to 200 px at 1080p from the stack count's default place; nested under `Show stack count` |
@@ -152,11 +170,11 @@ The renderer also supports a progressive style for stacks that expire one at a t
 
 | Setting | Default | Range / options |
 | --- | --- | --- |
-| Active color | RGB `170, 90, 255`, alpha `235` (purple) | Lit segments: stacks, resources, active effects |
+| Active color | RGB `170, 90, 255`, alpha `235` (purple) | Lit segments: stacks, resources, active effects. Sainted Reliquae uses its mode colours instead |
 | Unfilled segment color | RGB `70, 82, 86`, alpha `80` (faint grey) | Segments that are not lit |
 | Expiring color | RGB `255, 90, 70`, alpha `235` (red-orange) | What an expiring stack turns toward, and an active effect's last moments |
 | Cooldown color | RGB `110, 175, 235`, alpha `220` (light blue) | Until Death's cooldown, Lone Wolf's next Blitz charge and Feel No Pain's stack being restored |
-| Near-expiry warning | 25 % | 0-100 % of an active effect's duration at whose end the ring turns the expiring colour; 0 turns it off. Cooldowns are not affected |
+| Near-expiry warning | 25 % | 0-100 % of an active effect's duration at whose end the ring turns the expiring colour, and the share of Faith below which Miraculous Resilience's ring does; 0 turns it off. Cooldowns are not affected |
 
 One group per class, with a checkbox for each keystone that draws a ring, all on by default:
 
@@ -169,6 +187,7 @@ One group per class, with a checkbox for each keystone that draws a ring, all on
 | Arbitrator | Execution Order, Terminus Warrant, Forceful, Lone Wolf | `Ring position` (default Outer ring) for Lone Wolf |
 | Hive Scum | Vulture's Mark, Adrenaline Frenzy, Chemical Dependency | |
 | Skitarius | Redline Capacitors, Power Overload, Flensing Protocols | `Visibility` (Below maximum / Always) for Flensing Protocols |
+| Sister Novitiate | Sainted Reliquae, God Emperor's Beacon, Auto-Chastise, Miraculous Resilience | `Attack Mode color` (orange-gold), `Defence Mode color` (cyan) and `Tranquility Mode color` (green) for Sainted Reliquae, `Ring position` (default Outer ring) for Miraculous Resilience |
 
 The extra settings sit indented under the checkbox of the keystone they belong to, and are hidden while that keystone is switched off. The keystone and class names in these groups come from the game's own localization, so they match your talent tree in your game language.
 
@@ -206,7 +225,7 @@ With `Debug output` enabled, the mod writes what it detects to the game's log fi
 [Perfect Keystones] power_overload: building -> active (8.00/8.00s)
 ```
 
-A line is written when a keystone becomes selected or unselected and whenever its ring's phase changes: `active` (a timed effect), `building` (a resource before an activation), `held` (stacks), `cooldown`, `replenishing` (Lone Wolf) or `hidden`. Go Get 'Em! and Unleashed Brutality log `selected, no ring by design`.
+A line is written when a keystone becomes selected or unselected and whenever its ring's phase changes: `active` (a timed effect, or Miraculous Resilience with its Faith in percent), `building` (a resource before an activation), `held` (stacks), `cooldown`, `replenishing` (Lone Wolf), `mode` (Sainted Reliquae's mode by number, 1 Attack, 2 Defence, 3 Tranquility; a line is also written when the mode changes or its empowerment starts or ends) or `hidden`. Go Get 'Em! and Unleashed Brutality log `selected, no ring by design`.
 
 ## Limitations
 
@@ -215,6 +234,10 @@ A line is written when a keystone becomes selected or unselected and whenever it
 * **Starting stacks of Feel No Pain and Flensing Protocols** reach your client over the network when you spawn. A missing stack only shows half a second after the effect appears, so the ring does not flash while they arrive.
 * **Terminus Warrant and Weapons Specialist show no pool** while the Blitz or an item is in hand, as the next switch is not known then.
 * **Expired buffs vanish when the server says so.** A buff whose timer ran out on your client stays at an empty ring until the server removes it, usually within a ping.
+* **Sainted Reliquae's empowered mode has no countdown.** The game keeps its timer on the server; your client only learns that the mode is empowered. An ally Sister Novitiate in coherency whose same mode is empowered gives you the same buff, so the ring can pulse for her empowerment too. A lingering mode is timed from the moment your client learns of it.
+* **God Emperor's Beacon stacks reach a multiplayer client with your ping.** The server decides them, as staggers are only known there, so a stack appears a moment after the staggering hit or block. Auto-Chastise stacks, in contrast, are predicted by your client at the melee kill; one the server does not confirm disappears again.
+* **Miraculous Resilience shows Faith, not time.** How long the protection lasts depends on your Faith regeneration, kills and spending while it runs.
+* **The game's Faith arc around the crosshair.** The Sister Novitiate's optional crosshair Faith bar (off by default) sits about 145 px left of the crosshair at 100 % HUD scale and moves inward with a smaller HUD scale, which the rings ignore. Only at the smallest HUD scales, about 55 % and below, can it reach the remaining-seconds label's digits; move the label with its offsets if they meet.
 * **No Custom HUD integration.** Position the rings with the offset settings.
 * The mod reads a few internal fields of the game's buffs. A game update that renames them hides the affected ring until the mod is updated; it does not affect gameplay.
 
@@ -230,4 +253,4 @@ Keystone names and values follow the game's talent definitions and the excellent
 * [\[1.13.x\] Hive Scum Talents & Mechanics](https://steamcommunity.com/sharedfiles/filedetails/?id=3586590987)
 * [\[1.13.x\] Skitarius Talents & Mechanics](https://steamcommunity.com/sharedfiles/filedetails/?id=3674757853)
 
-Game mechanics were checked against [Aussiemon's Darktide source code](https://github.com/Aussiemon/Darktide-Source-Code) for version 1.13.2. The ring rendering comes from [Perfect Thrust](https://github.com/LucLeto/darktide-mods-perfect-thrust).
+Game mechanics were checked against [Aussiemon's Darktide source code](https://github.com/Aussiemon/Darktide-Source-Code) for version 1.13.2, and against the game's decompiled source for versions 1.14.0 and 1.14.1. The ring rendering comes from [Perfect Thrust](https://github.com/LucLeto/darktide-mods-perfect-thrust).
