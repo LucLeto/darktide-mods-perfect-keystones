@@ -12,6 +12,9 @@
 -- on an existing instance need no update. Only removing the found instance of a template that can
 -- have several instances (one without `max_stacks`) scans again, once. These are game events the
 -- vanilla buff HUD listens to as well, not hooks; without them the buffs are scanned every frame.
+-- The one read-only hook, in `PerfectKeystones.lua`, reports the local player's Acts and other
+-- ability uses (`on_ability_used`), which no buff or event shows a client; only the Sainted
+-- Reliquae entry reads them.
 --
 -- A keystone counts as selected while one of its `detect` buffs (the controller or passive buff
 -- its talent installs) is present, so the build is read from what the game actually applied:
@@ -96,9 +99,10 @@ local Tracker = {}
 -- (`detect`, `buffs`, `active`, `by_slot`, `modes`, `linger`, `empower`), its presentation `state`
 -- and its transition and debug bookkeeping (`selected`, `last_visible`, `last_phase`,
 -- `last_stacks`, `last_remaining`, `last_mode`, `last_empowered`), plus `seen_buff`, `seen_t`,
--- `valid_t`, `window_seen`, `window_count` and the refill bookkeeping (`observed_count`,
--- `gain_t`, `loss_t`, `sweep_from`, `shown_held`, `full_t`, and `restore_interval` and
--- `linger_duration`, resolved once) for the kinds.
+-- `valid_t`, `window_seen`, `window_count`, the mode bookkeeping (`act_count`, `empower_act_t`,
+-- `empower_act_mode`, `empower_mode`, `empower_seen_t`, `wake_mode`, `wake_until`) and the refill
+-- bookkeeping (`observed_count`, `gain_t`, `loss_t`, `sweep_from`, `shown_held`, `full_t`, and
+-- `restore_interval`, `linger_duration` and `empower_duration`, resolved once) for the kinds.
 local ARCHETYPE_DATA = {}
 
 --- Largest watch index of any archetype; the size of the `found` table.
@@ -158,6 +162,11 @@ local function _compile_entry(data, entry)
         restore_interval = nil,
         linger_setting = entry.linger_setting,
         linger_duration = nil,
+        act_modes = entry.act_modes,
+        empower_setting = entry.empower_setting,
+        empower_duration = nil,
+        fade_setting = entry.fade_setting,
+        flash_setting = entry.flash_setting,
         detect = _watch_indices(data, entry.detect),
         buffs = _watch_indices(data, entry.buffs),
         active = _watch_indices(data, entry.active),
@@ -178,6 +187,13 @@ local function _compile_entry(data, entry)
         valid_t = nil,
         window_seen = false,
         window_count = nil,
+        act_count = 0,
+        empower_act_t = nil,
+        empower_act_mode = nil,
+        empower_mode = nil,
+        empower_seen_t = 0,
+        wake_mode = nil,
+        wake_until = nil,
         observed_count = nil,
         gain_t = nil,
         loss_t = nil,
@@ -245,7 +261,8 @@ end
 -- unit, whose buffs alone the events update; `data` is the archetype's tracking data, nil while
 -- nothing can be tracked; `fresh` is set until the first refresh after a bind, which notes no
 -- transitions; `last_t` is the fixed-step time of the latest refresh; `captured` is set while the
--- player is hogtied, as of the latest refresh. `event_driven` is set while
+-- player is hogtied, as of the latest refresh. `unit_data_extension` tells a resimulated ability
+-- use apart. `event_driven` is set while
 -- the HUD element forwards the buff events, and `dirty` while `found` needs a scan: after a bind,
 -- after the events were off, and after the found instance of a template that can have several
 -- instances was removed.
@@ -255,6 +272,7 @@ local state = {
     archetype = nil,
     data = nil,
     buff_extension = nil,
+    unit_data_extension = nil,
     fresh = true,
     last_t = nil,
     captured = false,
@@ -262,7 +280,8 @@ local state = {
     dirty = true
 }
 
---- Frame context passed to the kinds.
+--- Frame context passed to the kinds. `act_count` counts the bound player's ability uses, and
+-- `act_t` and `act_type` describe the latest one; a kind compares the count with the one it saw.
 local ctx = {
     found = found,
     t = 0,
@@ -270,7 +289,10 @@ local ctx = {
     inventory_component = nil,
     talent_resource_component = nil,
     character_state_component = nil,
-    ability_extension = nil
+    ability_extension = nil,
+    act_count = 0,
+    act_t = 0,
+    act_type = nil
 }
 
 --- Forgets the presentation state and bookkeeping of every compiled entry of an archetype.
@@ -300,6 +322,13 @@ local function _reset_entries(data)
             compiled.valid_t = nil
             compiled.window_seen = false
             compiled.window_count = nil
+            compiled.act_count = ctx.act_count
+            compiled.empower_act_t = nil
+            compiled.empower_act_mode = nil
+            compiled.empower_mode = nil
+            compiled.empower_seen_t = 0
+            compiled.wake_mode = nil
+            compiled.wake_until = nil
             compiled.observed_count = nil
             compiled.gain_t = nil
             compiled.loss_t = nil
@@ -319,6 +348,7 @@ local function _reset_state()
     state.archetype = nil
     state.data = nil
     state.buff_extension = nil
+    state.unit_data_extension = nil
     state.fresh = true
     state.last_t = nil
     state.captured = false
@@ -391,6 +421,7 @@ local function _bind(player_extensions, player)
     state.archetype = archetype
     state.data = data
     state.buff_extension = buff_extension
+    state.unit_data_extension = unit_data_extension
 
     if mod._settings.debug_logging then
         mod:info(DEBUG_PREFIX .. "bound to a %s, watching %d buff templates (%s)", archetype, data.count, state.event_driven and "buff events" or "scanning every frame")
@@ -463,7 +494,8 @@ local function _debug_phase(compiled)
         detail = string_format("mode %d%s", entry_state.mode, entry_state.empowered and ", empowered" or "")
 
         if entry_state.remaining then
-            detail = string_format("%s, lingering %.2f/%.2fs", detail, entry_state.remaining, entry_state.duration)
+            -- An active phase counts down the empowered mode, a mode phase a lingering one.
+            detail = string_format("%s, %s %.2f/%.2fs", detail, entry_state.phase == PHASE_ACTIVE and "empowered timer" or "lingering", entry_state.remaining, entry_state.duration)
         end
     elseif entry_state.stacks then
         detail = string_format("%d/%d", entry_state.stacks, entry_state.max_stacks)
@@ -485,8 +517,8 @@ end
 
 --- Notes a keystone's transitions after its kind ran: sets its `pulse` flag on activation, a
 -- refreshed countdown, the switch from active to cooldown, reaching its maximum, a new mode, an
--- empowered mode and, with the `pulse_on_stack_change` setting, any stack change, and logs phase
--- and mode changes. The first refresh after a bind notes nothing.
+-- empowered mode, a flash the kind requested and, with the `pulse_on_stack_change` setting, any
+-- stack change, and logs phase and mode changes. The first refresh after a bind notes nothing.
 -- tab: compiled compiled entry
 -- tab: settings `mod._settings`
 local function _note_transitions(compiled, settings)
@@ -514,7 +546,7 @@ local function _note_transitions(compiled, settings)
             end
         end
 
-        if mode and (mode ~= compiled.last_mode or empowered and not compiled.last_empowered) then
+        if mode and (mode ~= compiled.last_mode or empowered and not compiled.last_empowered or entry_state.flash) then
             pulse = true
         end
     end
@@ -739,6 +771,28 @@ Tracker.on_buff_removed = function (buff_instance)
             state.dirty = true
         end
     end
+end
+
+--- Notes an ability use of any player unit; the read-only hook on the ability extension's
+-- `consume_ability_usage_cost` forwards it. Only uses of the bound unit count, and not those
+-- repeated while the game resimulates past frames. The kinds compare `ctx.act_count` with the
+-- count they last saw.
+-- param: unit unit whose ability was used
+-- string: ability_type `combat_ability`, `grenade_ability` or another ability type
+Tracker.on_ability_used = function (unit, ability_type)
+    if not state.data or unit ~= state.unit then
+        return
+    end
+
+    local unit_data_extension = state.unit_data_extension
+
+    if unit_data_extension and unit_data_extension.is_resimulating then
+        return
+    end
+
+    ctx.act_count = ctx.act_count + 1
+    ctx.act_t = FixedFrame.get_latest_fixed_time()
+    ctx.act_type = ability_type
 end
 
 return Tracker

@@ -29,6 +29,8 @@
 -- `remaining`, `duration` seconds of the timer shown or behind the highlight, nil without one;
 -- `mode` index of the current mode in the entry's `modes`, nil without one;
 -- `empowered` whether the current mode is empowered;
+-- `opacity` share from 0 to 1 the ring is drawn with, below 1 while it fades out;
+-- `flash` whether the kind requests a pulse on this frame, for an Act;
 -- `pulse` whether the tracker noted a transition worth a pulse on this frame; the tracker sets it
 -- after every call, so it holds for exactly the frame of the transition.
 --
@@ -69,6 +71,20 @@ local FULL_HOLD_DURATION = 1
 --- Share of the ring a lingering mode takes when it starts; it empties with the lingering time, so
 -- the current mode always keeps the rest of the ring.
 local LINGER_SHARE = 0.5
+
+--- Seconds a mode entry's ring stays at full opacity after a new mode and after its last timer
+-- ended, with the fade setting on.
+local MODE_ACTIVATION_HOLD = 2
+
+--- Seconds a mode entry's ring stays at full opacity after an Act the flash setting shows.
+local MODE_FLASH_HOLD = 1
+
+--- Seconds a mode entry's ring takes to fade out.
+local MODE_FADE_DURATION = 1
+
+--- Seconds an Act may come before the empowered effect appears and still be the Act that started
+-- it: the effect reaches a client about a round trip after the Act.
+local EMPOWER_ACT_WINDOW = 1
 
 local GATE_BLITZ_WIELDED = Registry.GATE_BLITZ_WIELDED
 local VISIBILITY_ALWAYS = Registry.VISIBILITY_ALWAYS
@@ -138,6 +154,8 @@ Kinds.new_state = function ()
         duration = nil,
         mode = nil,
         empowered = false,
+        opacity = 1,
+        flash = false,
         pulse = false
     }
 end
@@ -160,6 +178,8 @@ local function _hide(state)
     state.duration = nil
     state.mode = nil
     state.empowered = false
+    state.opacity = 1
+    state.flash = false
 end
 
 Kinds.hide = _hide
@@ -186,6 +206,8 @@ local function _show_timer(state, phase, base, remaining, duration)
     state.duration = duration
     state.mode = nil
     state.empowered = false
+    state.opacity = 1
+    state.flash = false
 end
 
 --- Shows held stacks as their share of the maximum, without a timer.
@@ -209,6 +231,8 @@ local function _show_stacks(state, phase, count, cap)
     state.duration = nil
     state.mode = nil
     state.empowered = false
+    state.opacity = 1
+    state.flash = false
 end
 
 -- ----------------------------------------------------------------------------
@@ -901,20 +925,151 @@ local function _linger_duration(tracked)
     return duration or nil
 end
 
---- `mode`: the current mode of a keystone that switches between modes, such as Spell Slinger's,
+--- Returns a mode entry's empowered time from the game's talent settings, resolved once.
+-- tab: tracked compiled tracking entry
+-- treturn: ?number empowered time in seconds
+local function _empower_duration(tracked)
+    local duration = tracked.empower_duration
+
+    if duration == nil then
+        duration = tracked.empower_setting and Sources.talent_setting(tracked.empower_setting) or false
+        tracked.empower_duration = duration
+    end
+
+    return duration or nil
+end
+
+--- Notes the Acts the player performed since the last call. An Act whose ability type enters the
+-- mode it was performed in (`act_modes`) keeps that mode, and the game restarts the mode's
+-- empowered timer with it; its time is kept for `_empowered_timer`. The mode before the Act is the
+-- one of the previous frame, as on a host the switch an Act causes can arrive in the frame the Act
+-- is noted. An Act older than `MODE_FLASH_HOLD`, noted while the kind did not run, is counted but
+-- not reported.
+-- tab: tracked compiled tracking entry
+-- tab: ctx frame context
+-- ?int: mode mode index of the previous frame
+-- treturn: bool whether an Act was performed
+local function _note_act(tracked, ctx, mode)
+    local act_count = ctx.act_count
+
+    if act_count == tracked.act_count then
+        return false
+    end
+
+    tracked.act_count = act_count
+
+    local act_modes = tracked.act_modes
+    local act_mode = act_modes and act_modes[ctx.act_type]
+
+    if not act_mode or ctx.t - ctx.act_t > MODE_FLASH_HOLD then
+        return false
+    end
+
+    if act_mode == mode then
+        tracked.empower_act_t = ctx.act_t
+        tracked.empower_act_mode = mode
+    end
+
+    return true
+end
+
+--- Returns the remaining empowered time of the current mode while the game shows it empowered.
+-- The server keeps this timer to itself and restarts it at every Act that keeps the mode, so it
+-- is rebuilt from the player's own Acts. Without such an Act shortly before the empowered effect
+-- appeared, as after a reload or with an ally's empowered mode received in coherency, it counts
+-- from the effect's appearance. An elapsed estimate is no timer: the mode shows on its own until
+-- the game removes the effect.
+-- tab: tracked compiled tracking entry
+-- int: mode current mode index
+-- bool: empowered whether the game shows the current mode empowered
+-- number: t latest fixed-step time
+-- treturn: ?number remaining seconds
+-- treturn: ?number empowered time in seconds
+local function _empowered_timer(tracked, mode, empowered, t)
+    local duration = empowered and _empower_duration(tracked)
+
+    if not duration then
+        return nil, nil
+    end
+
+    local start_t = tracked.empower_seen_t
+    local act_t = tracked.empower_act_t
+
+    if act_t and tracked.empower_act_mode == mode and act_t >= start_t - EMPOWER_ACT_WINDOW then
+        start_t = act_t
+    end
+
+    local remaining = start_t + duration - t
+
+    if remaining <= 0 then
+        return nil, nil
+    elseif remaining > duration then
+        remaining = duration
+    end
+
+    return remaining, duration
+end
+
+--- Returns the lingering mode with the most time left, other than the current one.
+-- tab: tracked compiled tracking entry
+-- int: mode current mode index
+-- tab: found buff instances by watch index
+-- number: t latest fixed-step time
+-- treturn: ?number remaining seconds, from 0
+-- treturn: ?number lingering time in seconds
+-- treturn: ?int index of the lingering mode
+local function _lingering_timer(tracked, mode, found, t)
+    local linger = tracked.linger
+    local duration = linger and _linger_duration(tracked)
+
+    if not duration then
+        return nil, nil, nil
+    end
+
+    local remaining, linger_mode
+
+    for i = 1, #linger do
+        local buff = found[linger[i]]
+
+        -- The current mode's own marker only lingers until the game removes it on re-entry.
+        if buff and i ~= mode then
+            local left = fixed_timer_of(buff, duration, t)
+
+            if left and (remaining == nil or left > remaining) then
+                remaining = left
+                linger_mode = i
+            end
+        end
+    end
+
+    if not remaining then
+        return nil, nil, nil
+    end
+
+    return remaining, duration, linger_mode
+end
+
+--- `mode`: the current mode of a keystone that switches between modes, such as Sainted Reliquae,
 -- as a full ring in the mode's colour; the mode itself has no timer. The current mode is the one
 -- whose `modes` buff is present; while the game switches modes, the old and the new buff coexist
--- for a fixed step, and the newer one counts. A mode that was left while its effect lingers takes
--- the leading share of the ring in its own colour: `LINGER_SHARE` of the ring when it starts,
--- emptying counter-clockwise toward 12 o'clock over the lingering time, which the time label counts
--- down; with two lingering modes, the one with more time left is shown. Whether the current mode
--- is empowered is noted for the tracker's pulse; its timer is not known to clients. Hidden before
--- the first mode.
+-- for a fixed step, and the newer one counts. Hidden before the first mode.
+-- Two timers can run, and the one with more time left is shown, with the time label counting it
+-- down:
+-- * an empowered current mode drains the ring in its colour, as a timed effect, turning the
+--   expiring colour near its end; the timer is rebuilt from the player's Acts (`_empowered_timer`);
+-- * a mode that was left while its effect lingers takes the leading share of the ring in its own
+--   colour, `LINGER_SHARE` of the ring when it starts, emptying counter-clockwise toward 12
+--   o'clock; with two lingering modes, the one with more time left counts.
+-- With the fade setting on, the ring stays at full opacity for `MODE_ACTIVATION_HOLD` after a new
+-- mode and after a timer ends, and for `MODE_FLASH_HOLD` after an Act the flash setting shows, then
+-- fades out over `MODE_FADE_DURATION` and hides until the next one. With the flash setting on, an
+-- Act also requests a pulse (`flash`), shown or not.
 -- tab: tracked compiled tracking entry
 -- tab: state presentation state
 -- tab: ctx frame context
 Kinds.mode = function (tracked, state, ctx)
     local found = ctx.found
+    local t = ctx.t
     local modes = tracked.modes
     local mode, mode_buff
 
@@ -927,59 +1082,100 @@ Kinds.mode = function (tracked, state, ctx)
         end
     end
 
+    local acted = _note_act(tracked, ctx, tracked.wake_mode)
     local base = mode and BASE_MODES[mode]
 
     if not base then
+        tracked.wake_mode = nil
+
         _hide(state)
 
         return
     end
 
-    local linger = tracked.linger
-    local duration = linger and _linger_duration(tracked)
-    local remaining, linger_mode
+    local empower = tracked.empower
+    local empowered = empower ~= nil and found[empower[mode]] and true or false
+    -- The mode whose empowered effect is shown; an ally's instance of the same effect replacing
+    -- the player's own one does not restart it.
+    local empower_mode = empowered and mode or nil
 
-    if duration then
-        local t = ctx.t
+    if empower_mode ~= tracked.empower_mode then
+        tracked.empower_mode = empower_mode
+        tracked.empower_seen_t = t
+    end
 
-        for i = 1, #linger do
-            local buff = found[linger[i]]
+    local remaining, duration = _empowered_timer(tracked, mode, empowered, t)
+    local linger_remaining, linger_duration, linger_mode = _lingering_timer(tracked, mode, found, t)
+    local settings = ctx.settings
+    local flash = acted and settings[tracked.flash_setting] and true or false
+    local hold
 
-            -- The current mode's own marker only lingers until the game removes it on re-entry.
-            if buff and i ~= mode then
-                local left = fixed_timer_of(buff, duration, t)
+    if mode ~= tracked.wake_mode then
+        tracked.wake_mode = mode
+        hold = MODE_ACTIVATION_HOLD
+    elseif remaining or linger_remaining and linger_remaining > 0 then
+        hold = MODE_ACTIVATION_HOLD
+    elseif flash then
+        hold = MODE_FLASH_HOLD
+    end
 
-                if left and (remaining == nil or left > remaining) then
-                    remaining = left
-                    linger_mode = i
-                end
-            end
+    local wake_until = tracked.wake_until
+
+    if hold and (wake_until == nil or t + hold > wake_until) then
+        wake_until = t + hold
+        tracked.wake_until = wake_until
+    end
+
+    local opacity = 1
+
+    if settings[tracked.fade_setting] then
+        local faded_for = t - wake_until
+
+        if faded_for >= MODE_FADE_DURATION then
+            _hide(state)
+
+            return
+        elseif faded_for > 0 then
+            opacity = 1 - faded_for / MODE_FADE_DURATION
         end
     end
 
-    local empower = tracked.empower
-
     state.visible = true
-    state.phase = PHASE_MODE
-    state.fill = 1
-    state.countdown = false
     state.expiry = nil
     state.stacks = nil
     state.max_stacks = nil
     state.mode = mode
-    state.empowered = empower ~= nil and found[empower[mode]] and true or false
+    state.empowered = empowered
+    state.opacity = opacity
+    state.flash = flash
 
     local linger_base = linger_mode and BASE_MODES[linger_mode]
 
-    if linger_base then
+    if linger_base and (remaining == nil or linger_remaining > remaining) then
+        state.phase = PHASE_MODE
+        state.fill = 1
         state.base = linger_base
+        state.countdown = false
         state.highlight = HIGHLIGHT_MODE
-        state.highlight_from = LINGER_SHARE * remaining / duration
+        state.highlight_from = LINGER_SHARE * linger_remaining / linger_duration
         state.highlight_base = base
+        state.remaining = linger_remaining
+        state.duration = linger_duration
+    elseif remaining then
+        state.phase = PHASE_ACTIVE
+        state.fill = remaining / duration
+        state.base = base
+        state.countdown = true
+        state.highlight = HIGHLIGHT_NONE
+        state.highlight_from = 0
+        state.highlight_base = nil
         state.remaining = remaining
         state.duration = duration
     else
+        state.phase = PHASE_MODE
+        state.fill = 1
         state.base = base
+        state.countdown = false
         state.highlight = HIGHLIGHT_NONE
         state.highlight_from = 0
         state.highlight_base = nil
@@ -1020,6 +1216,8 @@ Kinds.active_resource = function (tracked, state, ctx)
     state.duration = nil
     state.mode = nil
     state.empowered = false
+    state.opacity = 1
+    state.flash = false
 end
 
 return Kinds

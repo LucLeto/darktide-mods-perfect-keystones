@@ -98,6 +98,10 @@ local COLOR_STEPS = 32
 -- `k` uses `REFILL_STEP - k`, apart from both.
 local REFILL_STEP = -1
 
+--- Steps of a ring's fade out; the colours are rewritten once per step, and the last step is full
+-- opacity.
+local FADE_STEPS = 32
+
 --- Label box size, font size and distance from the outer ring's outer edge, at 1080p.
 local LABEL_WIDTH = 80
 local LABEL_HEIGHT = 20
@@ -204,6 +208,32 @@ local function _set_color(target, source)
     target[2] = source[2]
     target[3] = source[3]
     target[4] = source[4]
+end
+
+--- Copies a colour array into another with its alpha scaled by a fade step.
+-- tab: target `{ a, r, g, b }` array to fill
+-- tab: source `{ a, r, g, b }` colour
+-- int: fade_step fade step from 0 to `FADE_STEPS`
+local function _set_faded_color(target, source, fade_step)
+    target[1] = math_floor(source[1] * fade_step / FADE_STEPS + 0.5)
+    target[2] = source[2]
+    target[3] = source[3]
+    target[4] = source[4]
+end
+
+--- Returns a presentation state's fade step: `FADE_STEPS` at full opacity, fewer while it fades.
+-- tab: ring_state presentation state
+-- treturn: int fade step from 0 to `FADE_STEPS`
+local function _fade_step(ring_state)
+    local opacity = ring_state.opacity
+
+    if not opacity or opacity >= 1 then
+        return FADE_STEPS
+    elseif opacity <= 0 then
+        return 0
+    end
+
+    return math_floor(opacity * FADE_STEPS + 0.5)
 end
 
 --- Returns whether a value is a usable render scale, a finite number above zero.
@@ -392,9 +422,11 @@ HudElementPerfectKeystones.init = function (self, parent, draw_layer, start_scal
             last_base = nil,
             last_step = nil,
             last_near = nil,
+            last_fade_step = nil,
             last_label_stacks = nil,
             last_label_key = nil,
-            last_label_base = nil
+            last_label_base = nil,
+            last_label_fade_step = nil
         }
     end
 
@@ -454,9 +486,11 @@ local function _clear_render_cache(slot)
     slot.last_base = nil
     slot.last_step = nil
     slot.last_near = nil
+    slot.last_fade_step = nil
     slot.last_label_stacks = nil
     slot.last_label_key = nil
     slot.last_label_base = nil
+    slot.last_label_fade_step = nil
 end
 
 --- Updates both rings from the tracker once per frame.
@@ -647,7 +681,9 @@ HudElementPerfectKeystones._refresh_ring = function (self, slot, ring_state)
         near = true
     end
 
-    if lit == slot.last_lit and highlight_start == slot.last_highlight_start and base == slot.last_base and step == slot.last_step and near == slot.last_near then
+    local fade_step = _fade_step(ring_state)
+
+    if lit == slot.last_lit and highlight_start == slot.last_highlight_start and base == slot.last_base and step == slot.last_step and near == slot.last_near and fade_step == slot.last_fade_step then
         return
     end
 
@@ -656,6 +692,7 @@ HudElementPerfectKeystones._refresh_ring = function (self, slot, ring_state)
     slot.last_base = base
     slot.last_step = step
     slot.last_near = near
+    slot.last_fade_step = fade_step
 
     local base_color
 
@@ -688,6 +725,7 @@ HudElementPerfectKeystones._refresh_ring = function (self, slot, ring_state)
     local unfilled_color = self._unfilled_color
     local widget = slot.widget
     local style = widget.style
+    local faded = fade_step < FADE_STEPS
 
     for i = 1, SEGMENT_COUNT do
         local source
@@ -700,7 +738,11 @@ HudElementPerfectKeystones._refresh_ring = function (self, slot, ring_state)
             source = base_color
         end
 
-        _set_color(style[SEGMENT_STYLE_IDS[i]].color, source)
+        if faded then
+            _set_faded_color(style[SEGMENT_STYLE_IDS[i]].color, source, fade_step)
+        else
+            _set_color(style[SEGMENT_STYLE_IDS[i]].color, source)
+        end
     end
 
     widget.dirty = true
@@ -730,14 +772,16 @@ HudElementPerfectKeystones._refresh_labels = function (self, slot, ring_state, s
     end
 
     local base = ring_state.base
+    local fade_step = _fade_step(ring_state)
 
-    if stacks == slot.last_label_stacks and key == slot.last_label_key and base == slot.last_label_base then
+    if stacks == slot.last_label_stacks and key == slot.last_label_key and base == slot.last_label_base and fade_step == slot.last_label_fade_step then
         return
     end
 
     slot.last_label_stacks = stacks
     slot.last_label_key = key
     slot.last_label_base = base
+    slot.last_label_fade_step = fade_step
 
     local seconds_text = ""
 
@@ -753,8 +797,13 @@ HudElementPerfectKeystones._refresh_labels = function (self, slot, ring_state, s
     content[STACK_LABEL_ID] = stacks and string_format("%d", stacks) or ""
     content[TIME_LABEL_ID] = seconds_text
 
-    _set_color(style[STACK_LABEL_ID].text_color, color)
-    _set_color(style[TIME_LABEL_ID].text_color, color)
+    if fade_step < FADE_STEPS then
+        _set_faded_color(style[STACK_LABEL_ID].text_color, color, fade_step)
+        _set_faded_color(style[TIME_LABEL_ID].text_color, color, fade_step)
+    else
+        _set_color(style[STACK_LABEL_ID].text_color, color)
+        _set_color(style[TIME_LABEL_ID].text_color, color)
+    end
 
     widget.dirty = true
 end

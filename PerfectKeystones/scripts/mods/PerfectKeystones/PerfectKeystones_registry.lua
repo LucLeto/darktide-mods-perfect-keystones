@@ -33,6 +33,12 @@
 -- lingers, and `empower` the templates of each mode's empowered effect, both in the same order;
 -- `linger_setting` with `linger`: path of the lingering time in the game's `TalentSettings`, as
 -- the lingering templates have no duration of their own;
+-- `act_modes` for a mode entry: the mode each ability type's Act enters, by ability type; an Act of
+-- the current mode's type keeps the mode and restarts its empowered timer;
+-- `empower_setting` with `empower`: path of the empowered time in the game's `TalentSettings`, as
+-- the server keeps that timer to itself;
+-- `fade_setting`, `flash_setting` ids of a mode entry's settings that fade the ring out after a
+-- while and show it again on every Act;
 -- `cooldown_setting`, `visibility_setting`, `gate_setting` ids of the entry's extra settings;
 -- `ring_setting` for an outer ring entry: id of its setting that can move it to the inner ring,
 -- swapping places with the main keystone;
@@ -500,8 +506,8 @@ Registry.ENTRIES = {
         -- The current mode as a full ring in its colour, without a timer; a mode that was left
         -- lingers as a shrinking arc in its own colour. The icon dummies are only ever added to the
         -- owner's own buffs, never through coherency, so they mark the player's own mode on a
-        -- client as on a host; the empowered effect is a coherency buff whose timer the server
-        -- keeps, so only its presence is read.
+        -- client as on a host. The empowered effect is a coherency buff whose timer the server
+        -- keeps, so its countdown is rebuilt from the player's own Acts.
         id = "spell_slinger",
         archetype = "dauntless",
         talent = "dauntless_keystone_spell_slinger",
@@ -523,7 +529,14 @@ Registry.ENTRIES = {
             "dauntless_keystone_spell_slinger_defense_mode_empower_increase",
             "dauntless_keystone_spell_slinger_tranquility_mode_empower_increase"
         },
-        linger_setting = { "dauntless", "keystones", "spell_slinger", "lingering_time" }
+        linger_setting = { "dauntless", "keystones", "spell_slinger", "lingering_time" },
+        act_modes = {
+            combat_ability = 1,
+            grenade_ability = 2
+        },
+        empower_setting = { "dauntless", "keystones", "spell_slinger", "empowered_time" },
+        fade_setting = "spell_slinger_fade",
+        flash_setting = "spell_slinger_flash"
     },
     {
         -- The boost after a proc first, otherwise the held stacks, which the parent buff counts
@@ -596,9 +609,11 @@ local EXTRA_SETTINGS = {
     flensing_protocols = {
         { id = "flensing_protocols_visibility", type = "dropdown", default_value = Registry.VISIBILITY_BELOW_MAX, options = VISIBILITY_OPTIONS }
     },
-    -- The mode colours, in the order of the entry's `modes`; DMF colour pickers with alpha, stored
-    -- as `{ a, r, g, b }`.
+    -- The fade out and flash toggles, then the mode colours in the order of the entry's `modes`;
+    -- DMF colour pickers with alpha, stored as `{ a, r, g, b }`.
     spell_slinger = {
+        { id = "spell_slinger_fade", type = "checkbox", default_value = true },
+        { id = "spell_slinger_flash", type = "checkbox", default_value = true },
         { id = "spell_slinger_attack_color", type = "color", default_value = { 235, 255, 150, 40 }, has_alpha = true },
         { id = "spell_slinger_defense_color", type = "color", default_value = { 235, 70, 200, 255 }, has_alpha = true },
         { id = "spell_slinger_tranquility_color", type = "color", default_value = { 235, 110, 225, 130 }, has_alpha = true }
