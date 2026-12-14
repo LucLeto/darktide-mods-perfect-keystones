@@ -57,6 +57,10 @@
 -- `decay_style` `DECAY_STABLE` (stable fill, next stack changes colour) or `DECAY_PROGRESSIVE`
 -- (next stack drains); every current stack-decay keystone has the confirmed stable style.
 --
+-- Every entry that draws a ring also gets an `Apply custom colors` checkbox, `<id>_custom_colors`,
+-- with the ring's own colour settings under it (see `OWN_COLORS`), which the HUD element draws the
+-- ring with while it is on.
+--
 -- Loaded through `mod:io_dofile` by `PerfectKeystones_data.lua`, which builds the archetype groups
 -- from it, and by `PerfectKeystones.lua`, which caches its settings and stores it as
 -- `mod._registry` for the tracker. It requires no game module, so the data file can load it too.
@@ -609,26 +613,134 @@ local EXTRA_SETTINGS = {
     flensing_protocols = {
         { id = "flensing_protocols_visibility", type = "dropdown", default_value = Registry.VISIBILITY_BELOW_MAX, options = VISIBILITY_OPTIONS }
     },
-    -- The fade out and flash toggles, then the mode colours in the order of the entry's `modes`;
-    -- DMF colour pickers with alpha, stored as `{ a, r, g, b }`.
+    -- The fade out and flash toggles; its mode colours are among its own colours below.
     spell_slinger = {
         { id = "spell_slinger_fade", type = "checkbox", default_value = true },
-        { id = "spell_slinger_flash", type = "checkbox", default_value = true },
-        { id = "spell_slinger_attack_color", type = "color", default_value = { 235, 255, 150, 40 }, has_alpha = true },
-        { id = "spell_slinger_defense_color", type = "color", default_value = { 235, 70, 200, 255 }, has_alpha = true },
-        { id = "spell_slinger_tranquility_color", type = "color", default_value = { 235, 110, 225, 130 }, has_alpha = true }
+        { id = "spell_slinger_flash", type = "checkbox", default_value = true }
     },
     miraculous_resilience = {
         { id = "miraculous_resilience_ring", type = "dropdown", default_value = Registry.SLOT_OUTER, options = RING_OPTIONS }
     }
 }
 
---- Extra setting definitions by setting id.
+--- Colour roles: the presentation colour a ring's own colour setting replaces. `COLOR_ACTIVE` the
+-- filled part, `COLOR_EXPIRING` the expiring stacks and an effect's last moments, `COLOR_COOLDOWN`
+-- a cooldown, a countdown and stacks being restored or sweeping in, `COLOR_MODE` one mode of a mode
+-- entry, by `mode_index`.
+Registry.COLOR_ACTIVE = "active"
+Registry.COLOR_EXPIRING = "expiring"
+Registry.COLOR_COOLDOWN = "cooldown"
+Registry.COLOR_MODE = "mode"
+
+--- Suffix of the setting id of a ring's `Apply custom colors` checkbox.
+local CUSTOM_COLORS_SUFFIX = "_custom_colors"
+
+--- The general colours' defaults, which must stay equal to those in
+-- `PerfectKeystones_ring_settings.lua`: the defaults of every ring's own colours, so a ring looks the
+-- same when its own colours are first switched on. Stored as `{ a, r, g, b }`; never written.
+local DEFAULT_ACTIVE_COLOR = { 235, 170, 90, 255 }
+local DEFAULT_EXPIRING_COLOR = { 235, 255, 90, 70 }
+local DEFAULT_COOLDOWN_COLOR = { 220, 110, 175, 235 }
+
+--- The mode entry's (Sainted Reliquae's) mode colours in the order of its `modes`, which take the
+-- place of its active colour. Their defaults are also its colours while its own colours are off.
+local MODE_COLORS = {
+    { id = "spell_slinger_attack_color", default_value = { 235, 255, 150, 40 } },
+    { id = "spell_slinger_defense_color", default_value = { 235, 70, 200, 255 } },
+    { id = "spell_slinger_tranquility_color", default_value = { 235, 110, 225, 130 } }
+}
+
+--- Rings whose own colours are on by default, with their own defaults by role: Miraculous
+-- Resilience is drawn in Until Death's light blue, the default cooldown colour.
+local OWN_COLORS_ON = {
+    miraculous_resilience = {
+        [Registry.COLOR_ACTIVE] = DEFAULT_COOLDOWN_COLOR
+    }
+}
+
+--- Each renderable entry's own colours by entry id: `setting_id` and `default_value` of its
+-- `Apply custom colors` checkbox, and `colors`, its colour settings in menu order, each with
+-- `id`, `role`, `mode_index` (for `COLOR_MODE`), `default_value`, `title` and `tooltip`. A ring only
+-- gets the colours its kind can draw: an active colour unless it only counts down
+-- (`KIND_REPLENISHMENT`), a mode entry its mode colours instead; an expiring colour unless its stacks
+-- have no timer (`KIND_STACK_DISCRETE`) or it only counts down; a cooldown colour when it shows a
+-- cooldown (`KIND_PROC_COOLDOWN`), a countdown (`KIND_REPLENISHMENT`) or a stack being restored
+-- (`restore_progress`).
+local OWN_COLORS = {}
+
+for i = 1, #Registry.ENTRIES do
+    local entry = Registry.ENTRIES[i]
+
+    if entry.kind ~= KIND_NONE then
+        local id = entry.id
+        local own_defaults = OWN_COLORS_ON[id]
+        local colors = {}
+
+        if entry.kind == KIND_MODE then
+            for j = 1, #MODE_COLORS do
+                local mode_color = MODE_COLORS[j]
+
+                colors[j] = {
+                    id = mode_color.id,
+                    role = Registry.COLOR_MODE,
+                    mode_index = j,
+                    default_value = mode_color.default_value,
+                    title = mode_color.id,
+                    tooltip = mode_color.id .. "_tooltip"
+                }
+            end
+        elseif entry.kind ~= KIND_REPLENISHMENT then
+            colors[1] = {
+                id = id .. "_active_color",
+                role = Registry.COLOR_ACTIVE,
+                default_value = own_defaults and own_defaults[Registry.COLOR_ACTIVE] or DEFAULT_ACTIVE_COLOR,
+                title = "active_color",
+                tooltip = "custom_active_color_tooltip"
+            }
+        end
+
+        if entry.kind ~= KIND_STACK_DISCRETE and entry.kind ~= KIND_REPLENISHMENT then
+            colors[#colors + 1] = {
+                id = id .. "_expiring_color",
+                role = Registry.COLOR_EXPIRING,
+                default_value = DEFAULT_EXPIRING_COLOR,
+                title = "expiring_color",
+                tooltip = "custom_expiring_color_tooltip"
+            }
+        end
+
+        if entry.kind == KIND_PROC_COOLDOWN or entry.kind == KIND_REPLENISHMENT or entry.restore_progress then
+            colors[#colors + 1] = {
+                id = id .. "_cooldown_color",
+                role = Registry.COLOR_COOLDOWN,
+                default_value = DEFAULT_COOLDOWN_COLOR,
+                title = "cooldown_color",
+                tooltip = "custom_cooldown_color_tooltip"
+            }
+        end
+
+        OWN_COLORS[id] = {
+            setting_id = id .. CUSTOM_COLORS_SUFFIX,
+            default_value = own_defaults ~= nil,
+            colors = colors
+        }
+    end
+end
+
+--- Extra setting definitions, and the own colour definitions, by setting id.
 local EXTRA_BY_ID = {}
 
 for _, extras in pairs(EXTRA_SETTINGS) do
     for i = 1, #extras do
         EXTRA_BY_ID[extras[i].id] = extras[i]
+    end
+end
+
+for _, own in pairs(OWN_COLORS) do
+    local colors = own.colors
+
+    for i = 1, #colors do
+        EXTRA_BY_ID[colors[i].id] = colors[i]
     end
 end
 
@@ -681,14 +793,46 @@ local function _extra_widget(extra)
     return widget
 end
 
+--- Returns the DMF widget of an entry's `Apply custom colors` checkbox, as a new table, with its
+-- colour pickers as sub-widgets, which DMF shows only while it is on. The pickers share the general
+-- colours' titles; each default is copied.
+-- tab: own the entry's own colours, from `OWN_COLORS`
+-- treturn: tab DMF widget definition
+local function _own_colors_widget(own)
+    local colors = own.colors
+    local sub_widgets = {}
+
+    for i = 1, #colors do
+        local color = colors[i]
+
+        sub_widgets[i] = {
+            setting_id = color.id,
+            type = "color",
+            default_value = _copy(color.default_value),
+            has_alpha = true,
+            title = color.title,
+            tooltip = color.tooltip
+        }
+    end
+
+    return {
+        setting_id = own.setting_id,
+        type = "checkbox",
+        default_value = own.default_value,
+        title = "custom_colors",
+        tooltip = "custom_colors_tooltip",
+        sub_widgets = sub_widgets
+    }
+end
+
 -- ----------------------------------------------------------------------------
 -- Settings menu
 -- ----------------------------------------------------------------------------
 
 --- Appends one archetype's widgets: each renderable entry's enable checkbox, titled by its id.
--- An entry's extra settings are the checkbox's own sub-widgets, so DMF shows them indented under
--- the keystone they belong to, and hides them while that keystone is switched off. Entries without
--- a ring get no widget.
+-- An entry's extra settings, then its `Apply custom colors` checkbox, are the checkbox's own
+-- sub-widgets, so DMF shows them indented under the keystone they belong to, and hides them while
+-- that keystone is switched off. Entries without a ring get no widget.
 -- tab: sub_widgets DMF widget list to append to
 -- string: archetype archetype name
 Registry.append_widgets = function (sub_widgets, archetype)
@@ -698,23 +842,24 @@ Registry.append_widgets = function (sub_widgets, archetype)
         local entry = entries[i]
 
         if entry.archetype == archetype and Registry.is_renderable(entry) then
-            local widget = {
-                setting_id = entry.id,
-                type = "checkbox",
-                default_value = true,
-                tooltip = entry.id .. "_tooltip"
-            }
+            local entry_widgets = {}
             local extras = EXTRA_SETTINGS[entry.id]
 
             if extras then
-                widget.sub_widgets = {}
-
                 for j = 1, #extras do
-                    widget.sub_widgets[j] = _extra_widget(extras[j])
+                    entry_widgets[j] = _extra_widget(extras[j])
                 end
             end
 
-            sub_widgets[#sub_widgets + 1] = widget
+            entry_widgets[#entry_widgets + 1] = _own_colors_widget(OWN_COLORS[entry.id])
+
+            sub_widgets[#sub_widgets + 1] = {
+                setting_id = entry.id,
+                type = "checkbox",
+                default_value = true,
+                tooltip = entry.id .. "_tooltip",
+                sub_widgets = entry_widgets
+            }
         end
     end
 end
@@ -723,11 +868,21 @@ end
 -- Runtime
 -- ----------------------------------------------------------------------------
 
---- Returns the default value of an extra setting. Colour tables are shared and must not be written.
+--- Returns the default value of an extra setting or own colour. Colour tables are shared and must
+-- not be written.
 -- string: id setting id
 -- treturn: param default value
 Registry.extra_default = function (id)
     return EXTRA_BY_ID[id].default_value
+end
+
+--- Returns a renderable entry's own colours: `setting_id` and `default_value` of its
+-- `Apply custom colors` checkbox, and `colors`, each with `id`, `role`, `mode_index` and
+-- `default_value`. Shared tables; never written.
+-- string: id entry id
+-- treturn: ?tab own colours, nil for an entry without a ring
+Registry.own_colors = function (id)
+    return OWN_COLORS[id]
 end
 
 --- Adds every entry setting to a settings cache: each default to `settings` by setting id, and each
@@ -753,6 +908,19 @@ Registry.add_settings = function (settings, setting_ids)
                     settings[extra.id] = extra.default_value
                     setting_ids[#setting_ids + 1] = extra.id
                 end
+            end
+
+            local own = OWN_COLORS[entry.id]
+            local colors = own.colors
+
+            settings[own.setting_id] = own.default_value
+            setting_ids[#setting_ids + 1] = own.setting_id
+
+            for j = 1, #colors do
+                local color = colors[j]
+
+                settings[color.id] = color.default_value
+                setting_ids[#setting_ids + 1] = color.id
             end
         end
     end

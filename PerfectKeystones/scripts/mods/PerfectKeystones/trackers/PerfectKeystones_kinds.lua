@@ -6,6 +6,7 @@
 -- again shows the latest actual state at once.
 --
 -- Presentation state fields (one preallocated table per keystone, see `Kinds.new_state`):
+-- `id` the keystone's registry entry id, which the HUD element finds the ring's own colours by;
 -- `visible` whether the ring should be drawn;
 -- `phase` `PHASE_ACTIVE` (timed active effect, or one that lasts while a resource drains),
 -- `PHASE_BUILDING` (resource before an activation), `PHASE_HELD` (held stacks), `PHASE_COOLDOWN`,
@@ -136,9 +137,11 @@ Kinds.HIGHLIGHT_MODE = HIGHLIGHT_MODE
 -- ----------------------------------------------------------------------------
 
 --- Returns a new, hidden presentation state.
+-- ?string: id registry entry id of the keystone the state belongs to
 -- treturn: tab presentation state
-Kinds.new_state = function ()
+Kinds.new_state = function (id)
     return {
+        id = id,
         visible = false,
         phase = nil,
         fill = 0,

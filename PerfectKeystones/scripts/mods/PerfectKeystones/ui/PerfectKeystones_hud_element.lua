@@ -12,7 +12,9 @@
 -- turned as they expire, a stack still being restored or sweeping in is drawn in the cooldown
 -- colour, a lingering mode's share is drawn in its own colour ahead of the current mode's, and an
 -- active effect turns the expiring colour for the last part of its duration, or its resource, set
--- by the near-expiry threshold. Unlit segments use the unfilled colour. Each ring pulses briefly
+-- by the near-expiry threshold. Unlit segments use the unfilled colour. Each ring takes these
+-- colours from its keystone's palette: the general colours, a keystone with modes its default mode
+-- colours, or, while the ring's `Apply custom colors` setting is on, its own. Each ring pulses briefly
 -- when the tracker reports a transition, and can show its stack count right of the rings and its
 -- remaining seconds left of them, each label moved by its own offset settings. Both rings keep
 -- their geometry when the other one hides, and follow the crosshair together.
@@ -80,13 +82,9 @@ local MODE_BASE_INDEX = {
     mode_3 = 3
 }
 
---- Colour setting of each mode index: the Spell Slinger's attack, defense and tranquility colours,
--- in the order of the registry entry's `modes`.
-local MODE_COLOR_IDS = {
-    "spell_slinger_attack_color",
-    "spell_slinger_defense_color",
-    "spell_slinger_tranquility_color"
-}
+--- Colour role of an own colour setting that replaces a mode colour, as the registry defines it;
+-- the other roles (`active`, `expiring`, `cooldown`) are the names of the palette fields they set.
+local COLOR_MODE = Registry.COLOR_MODE
 
 --- Number of segments in each ring, the first one at the top and the rest clockwise.
 -- Fixed so the widget passes can be built once; the angle of segment `i` is
@@ -305,21 +303,32 @@ local function _number_setting(settings, id)
     return value
 end
 
---- Returns the colour of a presentation base: the active colour, the cooldown colour or a mode's
--- colour.
--- tab: self the HUD element
+--- Returns the colour of a presentation base in a ring's palette: the active colour, the cooldown
+-- colour or a mode's colour.
+-- tab: palette ring palette, see `_palette_of`
 -- string: base presentation base
 -- treturn: tab `{ a, r, g, b }` colour
-local function _base_color(self, base)
+local function _base_color(palette, base)
     if base == BASE_ACTIVE then
-        return self._active_color
+        return palette.active
     elseif base == BASE_COOLDOWN then
-        return self._cooldown_color
+        return palette.cooldown
     end
 
     local mode_index = MODE_BASE_INDEX[base]
 
-    return mode_index and self._mode_colors[mode_index] or self._active_color
+    return mode_index and palette.modes[mode_index] or palette.active
+end
+
+--- Returns the palette a presentation state is drawn with: its keystone's, or the general one for a
+-- state without a keystone id.
+-- tab: self the HUD element
+-- tab: ring_state presentation state
+-- treturn: tab ring palette: `active`, `expiring` and `cooldown` colours and `modes`, the mode colours
+local function _palette_of(self, ring_state)
+    local id = ring_state.id
+
+    return id and self._palettes[id] or self._palette
 end
 
 --- Returns the text pass of one label.
@@ -442,10 +451,65 @@ HudElementPerfectKeystones.init = function (self, parent, draw_layer, start_scal
     self._unfilled_color = { 0, 0, 0, 0 }
     self._expiring_color = { 0, 0, 0, 0 }
     self._cooldown_color = { 0, 0, 0, 0 }
-    self._mode_colors = {}
 
-    for i = 1, #MODE_COLOR_IDS do
-        self._mode_colors[i] = { 0, 0, 0, 0 }
+    --- One palette per ring, by registry entry id, and the same palettes as a list: the colours the
+    -- ring is drawn with, which `_apply_display_settings` points at the general colours, or at the
+    -- ring's own colours (`own`, one array per colour setting) while its `Apply custom colors` is on.
+    -- A mode entry's modes default to `default_modes`, its colour settings' defaults.
+    self._palettes = {}
+    self._palette_list = {}
+
+    --- The palette of a state without a keystone id: the general colours, and the first mode entry's
+    -- default mode colours.
+    self._palette = {
+        active = self._active_color,
+        expiring = self._expiring_color,
+        cooldown = self._cooldown_color,
+        modes = {}
+    }
+
+    local entries = Registry.ENTRIES
+
+    for i = 1, #entries do
+        local own = Registry.own_colors(entries[i].id)
+
+        if own then
+            local colors = own.colors
+            local own_arrays = Script_new_array(#colors)
+            local modes = {}
+            local default_modes = {}
+
+            for j = 1, #colors do
+                local color = colors[j]
+
+                own_arrays[j] = { 0, 0, 0, 0 }
+
+                if color.role == COLOR_MODE then
+                    local default_value = color.default_value
+
+                    default_modes[color.mode_index] = { default_value[1], default_value[2], default_value[3], default_value[4] }
+                    modes[color.mode_index] = default_modes[color.mode_index]
+                end
+            end
+
+            local palette = {
+                setting_id = own.setting_id,
+                colors = colors,
+                own = own_arrays,
+                default_modes = default_modes,
+                active = self._active_color,
+                expiring = self._expiring_color,
+                cooldown = self._cooldown_color,
+                modes = modes
+            }
+
+            self._palettes[entries[i].id] = palette
+            self._palette_list[#self._palette_list + 1] = palette
+
+            if #default_modes > 0 and #self._palette.modes == 0 then
+                self._palette.modes = default_modes
+            end
+        end
     end
 
     self._near_threshold = 0
@@ -499,6 +563,9 @@ HudElementPerfectKeystones.init = function (self, parent, draw_layer, start_scal
             last_label_key = nil,
             last_label_base = nil,
             last_label_fade_step = nil,
+            last_palette = nil,
+            last_label_palette = nil,
+            last_blend_palette = nil,
             smooth_inner = 0,
             smooth_outer = 0,
             smooth_fill = 0,
@@ -574,6 +641,9 @@ local function _clear_render_cache(slot)
     slot.last_label_key = nil
     slot.last_label_base = nil
     slot.last_label_fade_step = nil
+    slot.last_palette = nil
+    slot.last_label_palette = nil
+    slot.last_blend_palette = nil
 end
 
 --- Updates both rings from the tracker once per frame.
@@ -818,8 +888,9 @@ HudElementPerfectKeystones._refresh_ring = function (self, slot, ring_state)
     end
 
     local fade_step = _fade_step(ring_state)
+    local palette = _palette_of(self, ring_state)
 
-    if lit == slot.last_lit and highlight_start == slot.last_highlight_start and base == slot.last_base and step == slot.last_step and near == slot.last_near and fade_step == slot.last_fade_step then
+    if lit == slot.last_lit and highlight_start == slot.last_highlight_start and base == slot.last_base and step == slot.last_step and near == slot.last_near and fade_step == slot.last_fade_step and palette == slot.last_palette then
         return
     end
 
@@ -829,25 +900,26 @@ HudElementPerfectKeystones._refresh_ring = function (self, slot, ring_state)
     slot.last_step = step
     slot.last_near = near
     slot.last_fade_step = fade_step
+    slot.last_palette = palette
 
     local base_color
 
     if near then
-        base_color = self._expiring_color
+        base_color = palette.expiring
     else
-        base_color = _base_color(self, base)
+        base_color = _base_color(palette, base)
     end
 
     local highlight_color = slot.blend_color
 
     if highlight_start <= lit then
         if step == REFILL_STEP then
-            highlight_color = self._cooldown_color
+            highlight_color = palette.cooldown
         elseif step < REFILL_STEP then
-            highlight_color = self._mode_colors[REFILL_STEP - step]
+            highlight_color = palette.modes[REFILL_STEP - step] or palette.active
         else
-            local active_color = self._active_color
-            local expiring_color = self._expiring_color
+            local active_color = palette.active
+            local expiring_color = palette.expiring
             local blend = step / COLOR_STEPS
 
             for channel = 1, 4 do
@@ -909,8 +981,9 @@ HudElementPerfectKeystones._refresh_labels = function (self, slot, ring_state, s
 
     local base = ring_state.base
     local fade_step = _fade_step(ring_state)
+    local palette = _palette_of(self, ring_state)
 
-    if stacks == slot.last_label_stacks and key == slot.last_label_key and base == slot.last_label_base and fade_step == slot.last_label_fade_step then
+    if stacks == slot.last_label_stacks and key == slot.last_label_key and base == slot.last_label_base and fade_step == slot.last_label_fade_step and palette == slot.last_label_palette then
         return
     end
 
@@ -918,6 +991,7 @@ HudElementPerfectKeystones._refresh_labels = function (self, slot, ring_state, s
     slot.last_label_key = key
     slot.last_label_base = base
     slot.last_label_fade_step = fade_step
+    slot.last_label_palette = palette
 
     local seconds_text = ""
 
@@ -928,7 +1002,7 @@ HudElementPerfectKeystones._refresh_labels = function (self, slot, ring_state, s
     local widget = slot.label_widget
     local content = widget.content
     local style = widget.style
-    local color = _base_color(self, base)
+    local color = _base_color(palette, base)
 
     content[STACK_LABEL_ID] = stacks and string_format("%d", stacks) or ""
     content[TIME_LABEL_ID] = seconds_text
@@ -1041,12 +1115,38 @@ HudElementPerfectKeystones._apply_display_settings = function (self, settings)
     _copy_setting_color(self._expiring_color, settings.expiring_color, EXPIRING_COLOR)
     _copy_setting_color(self._cooldown_color, settings.cooldown_color, COOLDOWN_COLOR)
 
-    local mode_colors = self._mode_colors
+    local palette_list = self._palette_list
 
-    for i = 1, #MODE_COLOR_IDS do
-        local id = MODE_COLOR_IDS[i]
+    for i = 1, #palette_list do
+        local palette = palette_list[i]
+        local modes = palette.modes
+        local default_modes = palette.default_modes
 
-        _copy_setting_color(mode_colors[i], settings[id], Registry.extra_default(id))
+        palette.active = self._active_color
+        palette.expiring = self._expiring_color
+        palette.cooldown = self._cooldown_color
+
+        for mode_index = 1, #default_modes do
+            modes[mode_index] = default_modes[mode_index]
+        end
+
+        if settings[palette.setting_id] == true then
+            local colors = palette.colors
+            local own = palette.own
+
+            for j = 1, #colors do
+                local definition = colors[j]
+                local color = own[j]
+
+                _copy_setting_color(color, settings[definition.id], definition.default_value)
+
+                if definition.role == COLOR_MODE then
+                    modes[definition.mode_index] = color
+                else
+                    palette[definition.role] = color
+                end
+            end
+        end
     end
 
     self._near_threshold = math_clamp(_number_setting(settings, "near_expiry_threshold"), 0, 100) / 100
@@ -1148,32 +1248,33 @@ HudElementPerfectKeystones._refresh_smooth_ring = function (self, slot, ring_sta
     local highlight = ring_state.highlight
     local expiry = ring_state.expiry
     local split = fill
+    local palette = _palette_of(self, ring_state)
     local base_color, highlight_color
 
     if highlight == HIGHLIGHT_REFILL and fill > 0 then
         split = math_clamp(ring_state.highlight_from, 0, fill)
-        highlight_color = self._cooldown_color
+        highlight_color = palette.cooldown
     elseif highlight == HIGHLIGHT_MODE and fill > 0 then
         local mode_index = MODE_BASE_INDEX[ring_state.highlight_base]
 
         if mode_index then
             split = math_clamp(ring_state.highlight_from, 0, fill)
-            highlight_color = self._mode_colors[mode_index]
+            highlight_color = palette.modes[mode_index]
         end
     elseif highlight ~= HIGHLIGHT_NONE and expiry and fill > 0 then
         local elapsed = math_clamp(expiry, 0, 1)
 
         if highlight == HIGHLIGHT_SHARED then
             split = fill * (1 - elapsed)
-            highlight_color = self._expiring_color
+            highlight_color = palette.expiring
         else
             local step = math_floor(elapsed * COLOR_STEPS + 0.5)
 
             highlight_color = slot.blend_color
 
-            if step ~= slot.last_blend_step then
-                local active_color = self._active_color
-                local expiring_color = self._expiring_color
+            if step ~= slot.last_blend_step or palette ~= slot.last_blend_palette then
+                local active_color = palette.active
+                local expiring_color = palette.expiring
                 local blend = step / COLOR_STEPS
 
                 for channel = 1, 4 do
@@ -1183,15 +1284,16 @@ HudElementPerfectKeystones._refresh_smooth_ring = function (self, slot, ring_sta
                 end
 
                 slot.last_blend_step = step
+                slot.last_blend_palette = palette
             end
 
             split = math_clamp(ring_state.highlight_from, 0, fill)
         end
     elseif ring_state.countdown and ring_state.fill < self._near_threshold then
-        base_color = self._expiring_color
+        base_color = palette.expiring
     end
 
-    base_color = base_color or _base_color(self, ring_state.base)
+    base_color = base_color or _base_color(palette, ring_state.base)
     slot.smooth_fill = fill
     slot.smooth_split = split
     slot.smooth_base_color = base_color

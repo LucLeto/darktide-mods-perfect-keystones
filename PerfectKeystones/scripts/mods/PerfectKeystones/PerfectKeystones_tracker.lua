@@ -174,7 +174,7 @@ local function _compile_entry(data, entry)
         linger = _watch_indices(data, entry.linger),
         empower = _watch_indices(data, entry.empower),
         by_slot = nil,
-        state = Kinds.new_state(),
+        state = Kinds.new_state(entry.id),
         selected = false,
         last_visible = false,
         last_phase = nil,

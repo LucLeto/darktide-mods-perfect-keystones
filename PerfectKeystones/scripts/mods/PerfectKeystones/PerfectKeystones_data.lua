@@ -6,8 +6,9 @@
 -- (Veteran, Zealot, Ogryn, Psyker, Arbitrator, Hive Scum, Skitarius, Sister Novitiate) with an
 -- enable checkbox for each of its keystones that draws a ring, 27 in all, Miraculous Resilience
 -- included. A keystone's extra settings, such as Until Death's cooldown display, the visibility
--- settings, Empowered Psionics' Blitz-only visibility, the ring positions and Spell Slinger's mode
--- colours, are nested under its checkbox, so DMF indents them there and hides them while it is
+-- settings, Empowered Psionics' Blitz-only visibility and the ring positions, and last its
+-- `Apply custom colors` checkbox with the ring's own colours (Spell Slinger's mode colours among
+-- them), are nested under its checkbox, so DMF indents them there and hides them while it is
 -- off. `Miscellaneous`: debug output. Go Get 'Em! and Unleashed Brutality draw no ring and have no
 -- checkbox. Every option has a tooltip. Colours are DMF colour pickers with alpha, stored as
 -- `{ a, r, g, b }`.
