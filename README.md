@@ -261,5 +261,6 @@ Keystone names and values follow the game's talent definitions and the excellent
 * [\[1.13.x\] Arbitrator Talents & Mechanics](https://steamcommunity.com/sharedfiles/filedetails/?id=3472722314)
 * [\[1.13.x\] Hive Scum Talents & Mechanics](https://steamcommunity.com/sharedfiles/filedetails/?id=3586590987)
 * [\[1.13.x\] Skitarius Talents & Mechanics](https://steamcommunity.com/sharedfiles/filedetails/?id=3674757853)
+* [\[1.14.x\] Sister Novitiate Talents & Mechanics](https://steamcommunity.com/sharedfiles/filedetails/?id=3822266664)
 
 Game mechanics were checked against [Aussiemon's Darktide source code](https://github.com/Aussiemon/Darktide-Source-Code) for version 1.13.2, and against the game's decompiled source for versions 1.14.0 and 1.14.1. The ring rendering comes from [Perfect Thrust](https://github.com/LucLeto/darktide-mods-perfect-thrust).
