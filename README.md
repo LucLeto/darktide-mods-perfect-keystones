@@ -179,7 +179,7 @@ The renderer also supports a progressive style for stacks that expire one at a t
 | Active color | RGB `170, 90, 255`, alpha `235` (purple) | The filled part of a ring: stacks, resources, active effects. Sainted Reliquae uses its mode colours instead |
 | Unfilled segment color | RGB `70, 82, 86`, alpha `80` (faint grey) | The part of a ring that is not filled |
 | Expiring color | RGB `255, 90, 70`, alpha `235` (red-orange) | What an expiring stack turns toward, and an active effect's last moments |
-| Cooldown color | RGB `110, 175, 235`, alpha `220` (light blue) | Until Death's cooldown, Lone Wolf's next Blitz charge and Feel No Pain's stack being restored |
+| Cooldown color | RGB `110, 175, 235`, alpha `220` (light blue) | Until Death's cooldown, Lone Wolf's next Blitz charge and the stack being restored for Feel No Pain and Focus Target! |
 | Near-expiry warning | 25 % | 0-100 % of an active effect's duration at whose end the ring turns the expiring colour, and the share of Faith below which Miraculous Resilience's ring does; 0 turns it off. Cooldowns are not affected |
 
 One group per class, with a checkbox for each keystone that draws a ring, all on by default:
