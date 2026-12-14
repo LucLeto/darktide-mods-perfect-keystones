@@ -5,17 +5,17 @@ It tracks 26 keystones across all eight classes, and the Sister Novitiate's Mira
 
 The mod is purely visual. It never changes buffs, procs, cooldowns or inputs: it only reads your character's buffs, its talent resource and inventory, your Blitz charges and your Faith. Its one hook only notes when you perform an Act of Faith, after the game has handled it, and changes nothing.
 
-The ring style follows [Perfect Thrust](https://github.com/LucLeto/darktide-mods-perfect-thrust), and both mods can run at the same time (see [Perfect Thrust](#perfect-thrust)). With [UI Throttle](https://www.nexusmods.com/warhammer40kdarktide/mods/1386) installed, the rings keep updating every frame (see [UI Throttle](#ui-throttle)).
+The rings follow the look of [Perfect Thrust](https://github.com/LucLeto/darktide-mods-perfect-thrust), in its segmented or smooth style, and both mods can run at the same time (see [Perfect Thrust](#perfect-thrust)). With [UI Throttle](https://www.nexusmods.com/warhammer40kdarktide/mods/1386) installed, the rings keep updating every frame (see [UI Throttle](#ui-throttle)).
 
 ## Display
 
-The rings sit around the crosshair, made of the same square segments as Perfect Thrust's ring. The first segment is at 12 o'clock and segments light clockwise from there; a timed effect starts as a full ring that empties **counter-clockwise** back toward 12 o'clock as its time runs out. Colours shown are the defaults (see [Colors](#colors)):
+The rings sit around the crosshair, made of the same square segments as Perfect Thrust's ring, or drawn as continuous bands with the `Smooth` ring style (see [Ring styles](#ring-styles)). Either way a ring fills clockwise from 12 o'clock; a timed effect starts as a full ring that empties **counter-clockwise** back toward 12 o'clock as its time runs out. Colours shown are the defaults (see [Colors](#colors)):
 
 | What the keystone shows | Ring |
 | --- | --- |
 | Timed active effect | Full purple ring that empties counter-clockwise; it turns red-orange for the last 25 % of the duration, and fills again when the effect is refreshed |
 | Stacks that expire one at a time | Each held stack fills its share of the ring; only the share of the **next** stack to expire turns from purple toward red-orange as its timer runs down. The filled area only shrinks when a stack is actually lost |
-| Stacks with one shared timer | Each held stack fills its share; as the shared timer runs down, the filled segments turn red-orange **one after another**, from the end of the filled area back toward 12 o'clock. When the last one has turned, the stacks are lost. A refresh turns them purple again; with more stacks, more segments are lit and they turn faster |
+| Stacks with one shared timer | Each held stack fills its share; as the shared timer runs down, the filled area turns red-orange from its end back toward 12 o'clock, **segment by segment** (in one continuous sweep with the smooth style). When all of it has turned, the stacks are lost. A refresh turns it purple again; with more stacks, the filled area is larger and turns faster |
 | Stacks or resources without a timer | Each held stack fills its share, in whole steps |
 | Cooldown, next Blitz charge | Light blue ring that empties counter-clockwise |
 | Stack being restored (Feel No Pain, Focus Target!) | The next stack's share fills in light blue over the restore interval and turns purple when the stack returns |
@@ -24,6 +24,10 @@ The rings sit around the crosshair, made of the same square segments as Perfect 
 | Nothing to show | Hidden |
 
 A ring pulses briefly when an effect activates, is refreshed, switches to its cooldown or reaches its maximum stacks, and when a mode changes or becomes empowered or, for Sainted Reliquae, with each Act of Faith. Optionally it can also pulse on every stack change, and show the stack count right of the rings and the remaining seconds left of them, each label movable with its own offsets. The inner ring's labels sit just below the rings' centre line, the outer ring's just above it.
+
+### Ring styles
+
+`Segmented`, the default, draws each ring as 48 square segments. `Smooth` draws each ring as one continuous band in the same colours, with each edge softened by two half-pixel strips, 75 % of the colour's alpha inside the edge and 25 % outside it, which reads better at low resolutions. Both styles show the same states, sizes, pulses and labels. In the smooth style, shares and timers are shown at their exact size instead of in whole segments: one stack of 25 takes exactly a 25th of the ring, a shared timer's colour sweeps back continuously, and a very small remainder shrinks to nothing instead of keeping one segment lit. The pulse thickens the band. The smooth style uses no drawing mask, so it works next to Perfect Thrust's smooth ring and other HUD mods (see [Perfect Thrust](#perfect-thrust)).
 
 ### Two rings
 
@@ -69,8 +73,8 @@ Every value is read from the game while you play: stack counts, maximums and dur
 | Zealot | Blazing Piety | Fury (25) before activation; while the personal buff runs, its remaining time | With Fury or the buff |
 | Zealot | Martyrdom | Stacks from missing wounds against the keystone's maximum of 5, so a full ring always means full strength; new stacks sweep in | With stacks (or only below the maximum) |
 | Zealot | Inexorable Judgement | Held Momentum (20); while active, its remaining time (6 s, or 10 s with the upgrade), however many stacks it was activated with | With Momentum or while active |
-| Ogryn | Heavy Hitter | Held stacks (8); the filled segments turn red-orange one by one as the shared timer runs down | With stacks |
-| Ogryn | Burst Limiter Override | Held damage stacks from ranged kills (10); the filled segments turn red-orange one by one as the shared timer runs down | With stacks |
+| Ogryn | Heavy Hitter | Held stacks (8); the filled area turns red-orange from its end as the shared timer runs down | With stacks |
+| Ogryn | Burst Limiter Override | Held damage stacks from ranged kills (10); the filled area turns red-orange from its end as the shared timer runs down | With stacks |
 | Ogryn | Feel No Pain | Strength stacks (10) in whole steps; the next stack's share fills in light blue over the 2 s restore interval, regained stacks sweep in | Below the maximum, including 0 (or always) |
 | Psyker | Warp Siphon | Held Warp Charges (4, or 6 with the upgrade); the next charge's share warns before it decays | With charges |
 | Psyker | Disrupt Destiny | Held stacks (15, or 25 with the upgrade; 5 s or 10 s per stack); the next stack's share warns | With stacks |
@@ -80,14 +84,14 @@ Every value is read from the game while you play: stack counts, maximums and dur
 | Arbitrator | Forceful | Held stacks (10); the next stack's share warns before it decays | With stacks |
 | Arbitrator | Lone Wolf | Outer ring: the time until your next automatic Blitz charge (45 s for grenades, 90 s for the Shock Mine) | While charges are missing |
 | Arbitrator | Go Get 'Em!, Unleashed Brutality | Nothing: Cyber-Mastiff keystones with nothing to track | Never |
-| Hive Scum | Vulture's Mark | Held stacks (3); the filled segments turn red-orange one by one as the shared timer (8 s, or 12 s with the upgrade) runs down | With stacks |
+| Hive Scum | Vulture's Mark | Held stacks (3); the filled area turns red-orange from its end as the shared timer (8 s, or 12 s with the upgrade) runs down | With stacks |
 | Hive Scum | Adrenaline Frenzy | Build-up stacks (30) before Frenzy; while Frenzy runs, its remaining time | With stacks or Frenzy |
 | Hive Scum | Chemical Dependency | Held stacks (3 at 90 s each, or 4 at 60 s with the upgrade); the next stack's share warns | With stacks |
 | Skitarius | Redline Capacitors | Held stacks (4, or 5 with the upgrade); the next stack's share warns before it decays | With stacks |
 | Skitarius | Power Overload | Your charge toward the next overload (30); while the Power Overload buff is on you, its remaining time, also when an ally triggered it | With charge or the buff |
 | Skitarius | Flensing Protocols | Strength stacks (6, or 8 with the upgrade) in whole steps; regained stacks sweep in | Below the maximum, including 0 (or always) |
 | Sister Novitiate | Sainted Reliquae | The current mode as a full ring in its colour: Attack Mode after your Primary Act of Faith, Defence Mode after your Secondary Act of Faith, and Tranquility Mode with Battlefield Meditation; with Empowerment Through Repetition, an empowered mode counts down its 10 s; with Echoes of Faith, the mode you left lingers in its colour (10 s); fades out 2 s after a change and shows again with each Act of Faith | From your first mode |
-| Sister Novitiate | God Emperor's Beacon | Held stacks (25) toward the activation; the filled segments turn red-orange one by one as the shared timer (8 s) runs down; after the activation, the boost's remaining time (8 s) | With stacks or the boost |
+| Sister Novitiate | God Emperor's Beacon | Held stacks (25) toward the activation; the filled area turns red-orange from its end as the shared timer (8 s) runs down; after the activation, the boost's remaining time (8 s) | With stacks or the boost |
 | Sister Novitiate | Auto-Chastise | Held stacks from melee kills (12, or 20 with Catechism of Austerity and an empty ability slot; 5 s each); the next stack's share warns before it decays | With stacks |
 | Sister Novitiate | Miraculous Resilience | Outer ring: while the protection keeps you alive after a lethal hit, the Faith it drains (10 per second) until you are knocked down; red-orange below the near-expiry share | During the protection |
 
@@ -153,14 +157,15 @@ The renderer also supports a progressive style for stacks that expire one at a t
 
 | Setting | Default | Range / options |
 | --- | --- | --- |
+| Ring style | Segmented | `Segmented`: 48 square segments per ring. `Smooth`: continuous bands with softened edges and exact shares (see [Ring styles](#ring-styles)). Applies to both rings |
 | Follow crosshair | On | Moves the rings with the crosshair as camera sway, weapon sway and recoil move it; the offsets then count from the crosshair. Off keeps the rings at the screen centre |
 | Ring size | 40 | 12-150 px radius of the inner ring at 1080p |
-| Ring thickness | 3 | 1-10 px per inner ring segment at 1080p |
-| Outer ring gap | 5 | 1-30 px between the inner and the outer ring's segments at 1080p |
-| Outer ring thickness | 2 | 1-10 px per outer ring segment at 1080p |
+| Ring thickness | 3 | 1-10 px at 1080p: the size of each inner ring segment, or the width of the smooth band |
+| Outer ring gap | 5 | 1-30 px between the inner and the outer ring at 1080p |
+| Outer ring thickness | 2 | 1-10 px at 1080p: the size of each outer ring segment, or the width of the smooth band |
 | Horizontal offset | 0 | -960 to 960 px from the screen centre, or from the crosshair with `Follow crosshair` on |
 | Vertical offset | 0 | -540 to 540 px from the screen centre, or from the crosshair with `Follow crosshair` on |
-| Pulse | On | Briefly enlarges a ring's segments on activation, refresh, the switch to the cooldown and reaching the maximum stacks, and when a mode changes or becomes empowered or, with `Flash on Act of Faith`, on each Act of Faith |
+| Pulse | On | Briefly thickens a ring on activation, refresh, the switch to the cooldown and reaching the maximum stacks, and when a mode changes or becomes empowered or, with `Flash on Act of Faith`, on each Act of Faith |
 | Pulse on every stack change | Off | With `Pulse` on, also pulses whenever a stack is gained or lost |
 | Show stack count | Off | Number of held stacks, right of the rings |
 | &nbsp;&nbsp;Horizontal offset, Vertical offset | 0, 0 | -200 to 200 px at 1080p from the stack count's default place; nested under `Show stack count` |
@@ -171,8 +176,8 @@ The renderer also supports a progressive style for stacks that expire one at a t
 
 | Setting | Default | Range / options |
 | --- | --- | --- |
-| Active color | RGB `170, 90, 255`, alpha `235` (purple) | Lit segments: stacks, resources, active effects. Sainted Reliquae uses its mode colours instead |
-| Unfilled segment color | RGB `70, 82, 86`, alpha `80` (faint grey) | Segments that are not lit |
+| Active color | RGB `170, 90, 255`, alpha `235` (purple) | The filled part of a ring: stacks, resources, active effects. Sainted Reliquae uses its mode colours instead |
+| Unfilled segment color | RGB `70, 82, 86`, alpha `80` (faint grey) | The part of a ring that is not filled |
 | Expiring color | RGB `255, 90, 70`, alpha `235` (red-orange) | What an expiring stack turns toward, and an active effect's last moments |
 | Cooldown color | RGB `110, 175, 235`, alpha `220` (light blue) | Until Death's cooldown, Lone Wolf's next Blitz charge and Feel No Pain's stack being restored |
 | Near-expiry warning | 25 % | 0-100 % of an active effect's duration at whose end the ring turns the expiring colour, and the share of Faith below which Miraculous Resilience's ring does; 0 turns it off. Cooldowns are not affected |
@@ -202,11 +207,13 @@ Every setting applies immediately. Changing a keystone's settings only changes w
 
 ### Colors
 
-Each colour has its own picker with an alpha channel, from 0 (invisible) to 255 (fully opaque). The expiring colour is reached gradually. For stacks that expire one at a time, the next stack's share moves from the active colour toward it in 32 steps over its timer, so it is fully red-orange just as that stack expires. For stacks with a shared timer, the filled segments switch to it one after another at an even pace, so the whole filled area has turned just as the stacks expire. The near-expiry warning of a timed active effect switches to it in one step.
+Each colour has its own picker with an alpha channel, from 0 (invisible) to 255 (fully opaque). The expiring colour is reached gradually. For stacks that expire one at a time, the next stack's share moves from the active colour toward it in 32 steps over its timer, so it is fully red-orange just as that stack expires. For stacks with a shared timer, the filled area switches to it from its end at an even pace, segment by segment or, with the smooth style, continuously, so the whole filled area has turned just as the stacks expire. The near-expiry warning of a timed active effect switches to it in one step.
 
 ## Perfect Thrust
 
 Perfect Keystones and Perfect Thrust are separate mods and can be enabled together without changes to either. Perfect Thrust's ring has a 32 px radius by default; Perfect Keystones' inner ring defaults to 40 px and its outer ring to about 48 px, so all rings fit around the crosshair without touching, also while they pulse. If you enlarge Perfect Thrust's ring, raise `Ring size` accordingly, or move one of them with the offsets.
+
+Both mods' smooth styles work together. Perfect Thrust's smooth ring paints its filled arc through the game's drawing mask. All HUD elements share that mask, so a second masked ring around the crosshair would take Perfect Thrust's colour where the two overlap, and the other way round. Perfect Keystones' smooth rings therefore use no mask: they are drawn as triangles in exact colours, so neither mod tints the other's ring.
 
 ## UI Throttle
 
@@ -239,6 +246,7 @@ A line is written when a keystone becomes selected or unselected and whenever it
 * **God Emperor's Beacon stacks reach a multiplayer client with your ping.** The server decides them, as staggers are only known there, so a stack appears a moment after the staggering hit or block. Auto-Chastise stacks, in contrast, are predicted by your client at the melee kill; one the server does not confirm disappears again.
 * **Miraculous Resilience shows Faith, not time.** How long the protection lasts depends on your Faith regeneration, kills and spending while it runs.
 * **The game's Faith arc around the crosshair.** The Sister Novitiate's optional crosshair Faith bar (off by default) sits about 145 px left of the crosshair at 100 % HUD scale and moves inward with a smaller HUD scale, which the rings ignore. Only at the smallest HUD scales, about 55 % and below, can it reach the remaining-seconds label's digits; move the label with its offsets if they meet.
+* **Smooth edges are softened, not shader-smoothed.** Perfect Thrust's smooth arc gets its fully smooth edges from the game's drawing mask, which Perfect Keystones leaves to it (see [Perfect Thrust](#perfect-thrust)). The edge strips halve the stair-stepping of plain triangles, as measured in game; the ends of an arc and the borders between colours are straight cuts.
 * **No Custom HUD integration.** Position the rings with the offset settings.
 * The mod reads a few internal fields of the game's buffs. A game update that renames them hides the affected ring until the mod is updated; it does not affect gameplay.
 
